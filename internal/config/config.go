@@ -1,0 +1,110 @@
+// Package config läser kodbox.toml och fyller i standardvärden.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+type Config struct {
+	Listen  string `toml:"listen"`
+	DataDir string `toml:"data_dir"`
+	Limits  Limits `toml:"limits"`
+}
+
+type Limits struct {
+	ConnectionsPerIPPerMinute int `toml:"connections_per_ip_per_minute"`
+	MaxSessions               int `toml:"max_sessions"`
+	SessionsPerAccount        int `toml:"sessions_per_account"`
+	GuestsTotal               int `toml:"guests_total"`
+	GuestsPerIP               int `toml:"guests_per_ip"`
+	GuestTimeoutSeconds       int `toml:"guest_timeout_seconds"`
+	CodeAttemptsPerConnection int `toml:"code_attempts_per_connection"`
+	CodeAttemptsPerIPPerHour  int `toml:"code_attempts_per_ip_per_hour"`
+	ChatMessages              int `toml:"chat_messages"`
+	ChatWindowSeconds         int `toml:"chat_window_seconds"`
+	ChatMaxLength             int `toml:"chat_max_length"`
+	IdleTimeoutMinutes        int `toml:"idle_timeout_minutes"`
+}
+
+// Default ger de värden som gäller när inget annat står i konfigfilen.
+func Default() Config {
+	return Config{
+		Listen:  "127.0.0.1:2222",
+		DataDir: "data",
+		Limits: Limits{
+			ConnectionsPerIPPerMinute: 10,
+			MaxSessions:               200,
+			SessionsPerAccount:        5,
+			GuestsTotal:               10,
+			GuestsPerIP:               2,
+			GuestTimeoutSeconds:       120,
+			CodeAttemptsPerConnection: 3,
+			CodeAttemptsPerIPPerHour:  5,
+			ChatMessages:              5,
+			ChatWindowSeconds:         10,
+			ChatMaxLength:             500,
+			IdleTimeoutMinutes:        120,
+		},
+	}
+}
+
+// Load läser konfigfilen. Saknas filen används standardvärdena.
+func Load(path string) (Config, error) {
+	cfg := Default()
+	meta, err := toml.DecodeFile(path, &cfg)
+	if errors.Is(err, fs.ErrNotExist) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, fmt.Errorf("läsa %s: %w", path, err)
+	}
+	if extra := meta.Undecoded(); len(extra) > 0 {
+		return cfg, fmt.Errorf("%s: okänd inställning %q", path, extra[0].String())
+	}
+	return cfg, cfg.validate()
+}
+
+func (c Config) validate() error {
+	l := c.Limits
+	for name, v := range map[string]int{
+		"connections_per_ip_per_minute": l.ConnectionsPerIPPerMinute,
+		"max_sessions":                  l.MaxSessions,
+		"sessions_per_account":          l.SessionsPerAccount,
+		"guests_total":                  l.GuestsTotal,
+		"guests_per_ip":                 l.GuestsPerIP,
+		"guest_timeout_seconds":         l.GuestTimeoutSeconds,
+		"code_attempts_per_connection":  l.CodeAttemptsPerConnection,
+		"code_attempts_per_ip_per_hour": l.CodeAttemptsPerIPPerHour,
+		"chat_messages":                 l.ChatMessages,
+		"chat_window_seconds":           l.ChatWindowSeconds,
+		"chat_max_length":               l.ChatMaxLength,
+		"idle_timeout_minutes":          l.IdleTimeoutMinutes,
+	} {
+		if v <= 0 {
+			return fmt.Errorf("limits.%s måste vara större än 0", name)
+		}
+	}
+	if c.Listen == "" || c.DataDir == "" {
+		return errors.New("listen och data_dir får inte vara tomma")
+	}
+	return nil
+}
+
+func (c Config) DBPath() string      { return filepath.Join(c.DataDir, "kodbox.db") }
+func (c Config) HostKeyPath() string { return filepath.Join(c.DataDir, "host_ed25519") }
+
+func (l Limits) GuestTimeout() time.Duration {
+	return time.Duration(l.GuestTimeoutSeconds) * time.Second
+}
+func (l Limits) ChatWindow() time.Duration {
+	return time.Duration(l.ChatWindowSeconds) * time.Second
+}
+func (l Limits) IdleTimeout() time.Duration {
+	return time.Duration(l.IdleTimeoutMinutes) * time.Minute
+}

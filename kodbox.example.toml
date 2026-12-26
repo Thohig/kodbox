@@ -1,0 +1,19 @@
+# Kopiera till kodbox.toml och ändra efter behov.
+# Allt här är standardvärden; en rad som saknas får samma värde.
+
+listen   = "127.0.0.1:2222"       # sätt "0.0.0.0:2222" för att nå servern utifrån
+data_dir = "data"                 # här hamnar databasen och värdnyckeln
+
+[limits]
+connections_per_ip_per_minute = 10
+max_sessions                  = 200   # alla sessioner sammanlagt
+sessions_per_account          = 5
+guests_total                  = 10    # oregistrerade på kodskärmen samtidigt
+guests_per_ip                 = 2
+guest_timeout_seconds         = 120   # tid på kodskärmen innan linjen bryts
+code_attempts_per_connection  = 3
+code_attempts_per_ip_per_hour = 5
+chat_messages                 = 5     # så här många chattrader ...
+chat_window_seconds           = 10    # ... per så här många sekunder
+chat_max_length               = 500   # tecken per chattrad
+idle_timeout_minutes          = 120   # overksam session kopplas ner
