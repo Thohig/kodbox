@@ -6,12 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	gossh "golang.org/x/crypto/ssh"
 
 	"kodbox/internal/config"
@@ -121,14 +120,13 @@ func (b *bbs) client(user string, signer gossh.Signer) *gossh.Client {
 	return client
 }
 
-// term är en uppringd terminal: det som skrivs hamnar hos servern och
-// allt servern ritar samlas i en buffert.
+// term är en uppringd terminal med en riktig terminalemulator i andra
+// änden, så att testerna ser precis det en användare skulle se.
 type term struct {
 	t       *testing.T
 	session *gossh.Session
 	stdin   io.Writer
-	mu      sync.Mutex
-	out     strings.Builder
+	emu     *cvt.SafeEmulator
 	closed  chan struct{}
 }
 
@@ -139,7 +137,7 @@ func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	tm := &term{t: b.t, session: session, closed: make(chan struct{})}
+	tm := &term{t: b.t, session: session, emu: cvt.NewSafeEmulator(cols, rows), closed: make(chan struct{})}
 	tm.stdin, _ = session.StdinPipe()
 	stdout, _ := session.StdoutPipe()
 	if err := session.RequestPty("xterm-256color", rows, cols, gossh.TerminalModes{}); err != nil {
@@ -149,32 +147,18 @@ func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
 		b.t.Fatal(err)
 	}
 	go func() {
-		defer close(tm.closed)
-		buf := make([]byte, 4096)
-		for {
-			n, err := stdout.Read(buf)
-			tm.mu.Lock()
-			tm.out.Write(buf[:n])
-			tm.mu.Unlock()
-			if err != nil {
-				return
-			}
-		}
+		io.Copy(tm.emu, stdout)
+		close(tm.closed)
 	}()
+	go io.Copy(tm.stdin, tm.emu) // terminalens svar på programmets frågor
+	b.t.Cleanup(func() { tm.emu.Close() })
 	return tm
 }
 
-var ansi = regexp.MustCompile(`\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-_]`)
+// text är det som står på skärmen just nu.
+func (tm *term) text() string { return tm.emu.String() }
 
-// text är allt som ritats hittills, utan styrkoder.
-func (tm *term) text() string {
-	tm.mu.Lock()
-	defer tm.mu.Unlock()
-	return ansi.ReplaceAllString(tm.out.String(), "")
-}
-
-// expect väntar tills texten har dykt upp på skärmen. Texten bör vara
-// ett enda ord, eftersom mellanslag kan ritas som markörflyttar.
+// expect väntar tills texten står på skärmen.
 func (tm *term) expect(want string) {
 	tm.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -467,4 +451,68 @@ func TestCtrlCHangsUp(t *testing.T) {
 	tm.press("\x03")
 	tm.expect("CARRIER")
 	tm.expectHangUp()
+}
+
+// --- Välkomstskärm och närvaro ---
+
+func TestWelcomeShowsSinceLast(t *testing.T) {
+	b := startBBS(t, nil)
+	åsa, åsaKey := b.member("Åsa")
+	bo, _ := b.member("Bo")
+	chans, _ := b.core.Channels(åsa.ID)
+	general := chans[0].ID
+
+	tm := b.dial("x", åsaKey, 80, 24)
+	tm.expect("Inget nytt i chatten")
+	tm.press("l")
+	tm.expectHangUp()
+
+	b.core.Post(bo.ID, general, "Hallå där")
+	last, _ := b.core.Post(bo.ID, general, "Någon hemma?")
+
+	tm = b.dial("x", åsaKey, 80, 24)
+	tm.expect("#allmänt")
+	tm.expect("2 nya rader")
+	tm.expect("Någon hemma?")
+
+	// Det som kommer medan man står i menyn dyker upp direkt.
+	last, _ = b.core.Post(bo.ID, general, "Tredje raden")
+	tm.expect("Tredje raden")
+
+	// När kanalen är läst är det inget nytt nästa gång.
+	b.core.MarkRead(åsa.ID, general, last.ID)
+	tm = b.dial("x", åsaKey, 80, 24)
+	tm.expect("Inget nytt i chatten")
+}
+
+func TestWhoIsOnlineLive(t *testing.T) {
+	b := startBBS(t, nil)
+	_, åsaKey := b.member("Åsa")
+	_, boKey := b.member("Bosse")
+
+	åsa := b.dial("x", åsaKey, 80, 24)
+	åsa.expect("ensam")
+	åsa.press("v")
+	åsa.expect("(du)")
+	if strings.Contains(åsa.text(), "Bosse") {
+		t.Fatal("Bosse syns innan han har ringt upp")
+	}
+
+	bo := b.dial("x", boKey, 80, 24)
+	bo.expect("Huvudmeny")
+	åsa.expect("2 inne just nu")
+	åsa.expect("Bosse")
+
+	bo.press("l")
+	bo.expectHangUp()
+	åsa.expect("1 inne just nu")
+	if strings.Contains(åsa.text(), "Bosse") {
+		t.Fatal("Bosse står kvar efter att ha lagt på")
+	}
+}
+
+// show skriver ut skärmen i testloggen (go test -v -run Tour).
+func (tm *term) show(label string) {
+	tm.t.Helper()
+	tm.t.Logf("%s\n┌%s┐\n%s\n└%s┘", label, strings.Repeat("─", tm.emu.Width()), tm.text(), strings.Repeat("─", tm.emu.Width()))
 }

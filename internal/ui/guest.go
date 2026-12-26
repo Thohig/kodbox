@@ -113,7 +113,7 @@ func (g *guest) view() string {
 	b.WriteString("\n\n")
 	if g.code == "" {
 		b.WriteString(wrap("Välkommen! Din nyckel är inte känd här:", e.width) + "\n")
-		b.WriteString(styleDim.Render(core.Fingerprint(e.conn.Key)) + "\n\n")
+		b.WriteString(styleDim.Render(wrap(core.Fingerprint(e.conn.Key), e.width)) + "\n\n")
 		b.WriteString(wrap("Skriv din inbjudningskod. Har du redan ett konto skriver du en nyckelkod därifrån, eller ansluter med rätt nyckel.", e.width))
 	} else {
 		b.WriteString(styleGood.Render("Koden gäller!") + "\n\n")
