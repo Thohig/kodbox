@@ -24,6 +24,8 @@ func menuItems() []menuItem {
 	return []menuItem{
 		{key: "c", label: "Chatt", open: func(e *env) tea.Cmd { return goTo(newChat) }},
 		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho) }},
+		{key: "n", label: "Mina nycklar", open: func(e *env) tea.Cmd { return goTo(newKeys) }},
+		{key: "s", label: "Sysop", open: func(e *env) tea.Cmd { return goTo(newSysop) }, sysop: true},
 		{key: "l", label: "Lägg på", open: func(e *env) tea.Cmd { return hangUp(goodbye(e)) }},
 	}
 }
