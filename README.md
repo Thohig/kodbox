@@ -180,7 +180,29 @@ Tre saker är värda att känna till innan du bygger vidare:
 
 ## På en server
 
-Sätt `listen = "0.0.0.0:2222"` i `kodbox.toml`, eller port 22 om du flyttar
-serverns egen SSH till en annan port. Kör `kodbox serve` som en egen användare
-utan särskilda rättigheter, till exempel som en systemd-tjänst. Programmet
-stänger snyggt på SIGTERM och säger till dem som är inne.
+Kodbox är en enda binär. Bygg den för Linux:
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o kodbox-linux-amd64 ./cmd/kodbox
+```
+
+På servern:
+
+- binären ligger i `/usr/local/bin/kodbox`
+- konfigen i `/etc/kodbox/kodbox.toml`, med `listen = ":22"` och
+  `data_dir = "/var/lib/kodbox"`
+- tjänsten är `deploy/kodbox.service`, som kör programmet som användaren
+  `kodbox` och låter det lyssna på port 22 utan att vara root
+
+Serverns egen SSH för administration ligger då på en annan port, till exempel
+2222. Flytta den dit och prova att logga in innan du tar port 22 i bruk.
+
+Kommandon på servern körs som användaren `kodbox`, så att filerna får rätt
+ägare:
+
+```bash
+runuser -u kodbox -- kodbox -config /etc/kodbox/kodbox.toml invite
+```
+
+Uppdatera genom att byta binären och köra `systemctl restart kodbox`. De som
+är inne får veta att Kodbox startas om.

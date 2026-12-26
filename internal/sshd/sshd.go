@@ -113,9 +113,15 @@ func (s *Server) handle(sess ssh.Session) {
 		return
 	}
 
+	// En klient utan eget fönster (till exempel ssh -tt med omdirigerad
+	// inmatning) uppger storleken 0x0. Räkna då med en vanlig terminal.
+	width, height := pty.Window.Width, pty.Window.Height
+	if width <= 0 || height <= 0 {
+		width, height = 80, 24
+	}
 	ip := clientKey(sess.RemoteAddr())
-	conn := ui.Conn{Key: key, IP: ip, Width: pty.Window.Width, Height: pty.Window.Height}
-	run := &session{srv: s, sess: sess}
+	conn := ui.Conn{Key: key, IP: ip, Width: width, Height: height}
+	run := &session{srv: s, sess: sess, width: width, height: height}
 
 	account, err := s.core.Login(key)
 	switch {
@@ -184,6 +190,8 @@ type session struct {
 	sess    ssh.Session
 	program *tea.Program
 	ctx     context.Context
+	width   int // fönstrets storlek vid start
+	height  int
 
 	mu          sync.Mutex
 	client      *hub.Client // nil så länge anslutningen är en gäst
@@ -197,7 +205,8 @@ func (r *session) run(app ui.App, windowChanges <-chan ssh.Window) string {
 	ctx, cancel := context.WithCancel(r.sess.Context())
 	defer cancel()
 	r.ctx = ctx
-	r.program = tea.NewProgram(app, bubbletea.MakeOptions(r.sess)...)
+	opts := append(bubbletea.MakeOptions(r.sess), tea.WithWindowSize(r.width, r.height))
+	r.program = tea.NewProgram(app, opts...)
 
 	go func() {
 		for {
@@ -206,6 +215,9 @@ func (r *session) run(app ui.App, windowChanges <-chan ssh.Window) string {
 				r.program.Quit()
 				return
 			case w := <-windowChanges:
+				if w.Width <= 0 || w.Height <= 0 {
+					continue
+				}
 				r.program.Send(tea.WindowSizeMsg{Width: w.Width, Height: w.Height})
 			}
 		}

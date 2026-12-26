@@ -535,3 +535,23 @@ func (tm *term) show(label string) {
 	tm.t.Helper()
 	tm.t.Logf("%s\n┌%s┐\n%s\n└%s┘", label, strings.Repeat("─", tm.emu.Width()), tm.text(), strings.Repeat("─", tm.emu.Width()))
 }
+
+func TestClientWithoutWindowSizeGetsEightyByTwentyFour(t *testing.T) {
+	b := startBBS(t, nil)
+	session, err := b.client("x", newSigner(t)).NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm := &term{t: t, session: session, emu: cvt.NewEmulator(80, 24), closed: make(chan struct{})}
+	stdout, _ := session.StdoutPipe()
+	if err := session.RequestPty("xterm", 0, 0, gossh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	go io.Copy(tm, stdout)
+	go io.Copy(io.Discard, tm.emu)
+	tm.expect("Kod:")
+	tm.expect("Ctrl+C lägg på")
+}
