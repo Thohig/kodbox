@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kodbox/internal/core"
+	"kodbox/internal/sanitize"
 )
 
 // Händelser som skickas till sessionerna.
@@ -21,6 +22,17 @@ type (
 	Deleted         struct{ core.Message }
 	PresenceChanged struct{}
 	ChannelsChanged struct{}
+
+	// Drafting är det någon håller på att skriva i en kanal, innan raden
+	// är skickad. Tom Text betyder att utkastet är borta. Utkast sparas
+	// aldrig någonstans.
+	Drafting struct {
+		Session   int64 // vilken session som skriver
+		AccountID int64
+		Name      string
+		ChannelID int64
+		Text      string
+	}
 )
 
 var (
@@ -31,8 +43,17 @@ var (
 // queueSize är hur många händelser en session får ligga efter.
 const queueSize = 256
 
+// Utkast är inte viktiga nog att koppla ner någon för. De skickas bara
+// till sessioner som har gott om plats i kön, och klipps vid en längd
+// som rymmer den längsta chattrad någon kan tänkas tillåta.
+const (
+	draftRoom      = queueSize / 2
+	draftMaxLength = 2000
+)
+
 // Client är en inloggad session.
 type Client struct {
+	ID          int64 // unikt för sessionen så länge programmet kör
 	AccountID   int64
 	Name        string
 	Fingerprint string
@@ -62,6 +83,7 @@ func (c *Client) kick(reason string) {
 type Hub struct {
 	mu            sync.Mutex
 	clients       map[*Client]struct{}
+	lastID        int64
 	maxTotal      int
 	maxPerAccount int
 }
@@ -87,7 +109,9 @@ func (h *Hub) Join(a core.Account, fingerprint string) (*Client, error) {
 	if sessions >= h.maxPerAccount {
 		return nil, ErrTooManySessions
 	}
+	h.lastID++
 	c := &Client{
+		ID:          h.lastID,
 		AccountID:   a.ID,
 		Name:        a.Name,
 		Fingerprint: fingerprint,
@@ -146,6 +170,33 @@ func (h *Hub) Online() []Presence {
 		return list[i].Name < list[j].Name
 	})
 	return list
+}
+
+// Draft visar för de andra vad sessionen håller på att skriva i kanalen.
+// Tom text tar bort utkastet. Till skillnad från allt annat hubben
+// skickar får utkast tappas bort: en session som ligger efter får inga,
+// i stället för att kopplas ner. Mottagarna låter därför utkast åldras
+// bort av sig själva.
+func (h *Hub) Draft(from *Client, channelID int64, text string) {
+	text = sanitize.Line(text)
+	if r := []rune(text); len(r) > draftMaxLength {
+		text = string(r[len(r)-draftMaxLength:]) // slutet är det som skrivs nu
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.clients[from]; !ok {
+		return // bara den som är inne får synas
+	}
+	event := Drafting{Session: from.ID, AccountID: from.AccountID, Name: from.Name, ChannelID: channelID, Text: text}
+	for c := range h.clients {
+		if c == from || len(c.Events) > queueSize-draftRoom {
+			continue
+		}
+		select {
+		case c.Events <- event:
+		default:
+		}
+	}
 }
 
 // broadcastLocked lägger händelsen i varje sessions kö utan att vänta.

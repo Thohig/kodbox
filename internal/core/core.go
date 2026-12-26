@@ -26,6 +26,10 @@ type Account struct {
 	Role      Role
 	Disabled  bool
 	CreatedAt time.Time
+
+	// HideTyping: andra ser inte vad kontot skriver i chatten förrän
+	// raden är skickad.
+	HideTyping bool
 }
 
 func (a Account) IsSysop() bool { return a.Role == RoleSysop }
@@ -109,12 +113,12 @@ func (c *Core) inTx(fn func(tx *sql.Tx) error) error {
 
 func (c *Core) unix() int64 { return c.now().Unix() }
 
-const accountColumns = `id, name, role, disabled_at IS NOT NULL, created_at`
+const accountColumns = `id, name, role, disabled_at IS NOT NULL, created_at, hide_typing`
 
 func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
 	var created int64
-	err := row.Scan(&a.ID, &a.Name, &a.Role, &a.Disabled, &created)
+	err := row.Scan(&a.ID, &a.Name, &a.Role, &a.Disabled, &created, &a.HideTyping)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}

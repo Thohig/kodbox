@@ -197,6 +197,7 @@ func (b *bbs) client(user string, signer gossh.Signer) *gossh.Client {
 // änden, så att testerna ser precis det en användare skulle se.
 type term struct {
 	t       *testing.T
+	conn    *gossh.Client
 	session *gossh.Session
 	stdin   io.Writer
 	mu      sync.Mutex // skyddar emu
@@ -214,11 +215,12 @@ func (tm *term) Write(p []byte) (int, error) {
 // dial ringer upp med en terminal i given storlek.
 func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
 	b.t.Helper()
-	session, err := b.client(user, signer).NewSession()
+	conn := b.client(user, signer)
+	session, err := conn.NewSession()
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	tm := &term{t: b.t, session: session, emu: cvt.NewEmulator(cols, rows), closed: make(chan struct{})}
+	tm := &term{t: b.t, conn: conn, session: session, emu: cvt.NewEmulator(cols, rows), closed: make(chan struct{})}
 	tm.stdin, _ = session.StdinPipe()
 	stdout, _ := session.StdoutPipe()
 	if err := session.RequestPty("xterm-256color", rows, cols, gossh.TerminalModes{}); err != nil {

@@ -535,3 +535,16 @@ func TestSinceLastPerChannel(t *testing.T) {
 		t.Fatalf("SinceLast = %+v, %v", news, err)
 	}
 }
+
+func TestHideTypingIsSavedOnTheAccount(t *testing.T) {
+	f := newFixture(t)
+	if f.sysop.HideTyping {
+		t.Fatal("skrivandet ska synas som standard")
+	}
+	if got, err := f.SetHideTyping(f.sysop.ID, true); err != nil || !got.HideTyping {
+		t.Fatalf("SetHideTyping: %+v, %v", got, err)
+	}
+	if got, err := f.Account(f.sysop.ID); err != nil || !got.HideTyping {
+		t.Fatalf("valet sparades inte: %+v, %v", got, err)
+	}
+}

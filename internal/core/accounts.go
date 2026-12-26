@@ -40,7 +40,7 @@ func Fingerprint(key ssh.PublicKey) string { return ssh.FingerprintSHA256(key) }
 func (c *Core) Login(key ssh.PublicKey) (Account, error) {
 	fp := Fingerprint(key)
 	a, err := scanAccount(c.db.QueryRow(`
-		SELECT a.id, a.name, a.role, a.disabled_at IS NOT NULL, a.created_at
+		SELECT a.id, a.name, a.role, a.disabled_at IS NOT NULL, a.created_at, a.hide_typing
 		FROM ssh_keys k JOIN accounts a ON a.id = k.account_id
 		WHERE k.fingerprint = ?`, fp))
 	if errors.Is(err, ErrNotFound) {
@@ -246,4 +246,18 @@ func (c *Core) setDisabled(actorID, targetID int64, disabled bool, reason string
 		}
 		return c.audit(tx, &actorID, action, target.Name, reason)
 	})
+}
+
+// SetHideTyping väljer om andra ska få se vad kontot skriver i chatten
+// medan det skriver. Valet gäller det egna kontot och alla dess enheter.
+func (c *Core) SetHideTyping(actorID int64, hide bool) (Account, error) {
+	a, err := c.active(c.db, actorID)
+	if err != nil {
+		return a, err
+	}
+	if _, err := c.db.Exec(`UPDATE accounts SET hide_typing = ? WHERE id = ?`, hide, actorID); err != nil {
+		return a, err
+	}
+	a.HideTyping = hide
+	return a, nil
 }

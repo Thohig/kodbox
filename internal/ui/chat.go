@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,13 @@ const (
 	chatPage     = 100 // rader som hämtas åt gången ur historiken
 	chatKeep     = 500 // rader som hålls i minnet när man står längst ner
 	readInterval = 10 * time.Second
+
+	// Levande skrivande: det man skriver visas för de andra i kanalen
+	// medan man skriver, men skickas högst så här ofta.
+	draftInterval = 250 * time.Millisecond
+	// Ett utkast som inte har ändrats på så här länge visas inte längre.
+	// Det fångar också utkast vars sista uppdatering tappades bort.
+	draftLifetime = 30 * time.Second
 )
 
 // chat är chatten: en kanal i taget, med historik och nya rader i realtid.
@@ -43,6 +51,13 @@ type chat struct {
 	// databasskrivning per rad och läsare.
 	readDirty bool
 
+	// Levande skrivande. drafts är vad andra håller på att skriva, per
+	// session. draftSent är det senaste vi själva har visat för de andra,
+	// och draftTimer säger att en uppdatering redan är på väg.
+	drafts     map[int64]draft
+	draftSent  string
+	draftTimer bool
+
 	// Färdigbrutna rader, så att de inte bryts om vid varje omritning.
 	lines      []chatLine
 	linesWidth int
@@ -56,10 +71,18 @@ type chatLine struct {
 
 type chatTick struct{ owner *chat }
 
+// draft är det någon annan håller på att skriva.
+type draft struct {
+	hub.Drafting
+	at time.Time
+}
+
+type draftTick struct{ owner *chat }
+
 // newChat öppnar chatten i den första kanalen som har något nytt,
 // annars i den första kanalen.
 func newChat(e *env) *chat {
-	c := &chat{env: e, unread: map[int64]int{}, input: newInput("> ", e.deps.Limits.ChatMaxLength)}
+	c := &chat{env: e, unread: map[int64]int{}, drafts: map[int64]draft{}, input: newInput("> ", e.deps.Limits.ChatMaxLength)}
 	news, err := e.deps.Core.SinceLast(e.account.ID, 0)
 	if err != nil {
 		c.message = err.Error()
@@ -86,7 +109,10 @@ func (c *chat) tick() tea.Cmd {
 }
 
 // close anropas när man lämnar chatten eller lägger på.
-func (c *chat) close() { c.flushRead() }
+func (c *chat) close() {
+	c.flushRead()
+	c.shareDraft("")
+}
 
 func (c *chat) channel() core.Channel {
 	if c.current < len(c.channels) {
@@ -117,6 +143,7 @@ func (c *chat) open(index int) {
 		return
 	}
 	c.flushRead()
+	c.shareDraft("") // utkastet hör till kanalen man lämnar
 	c.current = (index + len(c.channels)) % len(c.channels)
 	c.offset, c.selecting, c.message = 0, false, ""
 	messages, err := c.env.deps.Core.History(c.env.account.ID, c.channel().ID, 0, chatPage)
@@ -171,15 +198,20 @@ func (c *chat) hints() string {
 		return hintLine(append(hints, hint("↑↓", "bläddra"))...)
 	}
 	hints = append(hints, hint("PgUp/PgDn", "bläddra"))
+	if c.env.account.HideTyping {
+		hints = append(hints, hint("Ctrl+T", "visa skrivande"))
+	} else {
+		hints = append(hints, hint("Ctrl+T", "dölj skrivande"))
+	}
 	if c.env.account.IsSysop() {
-		hints = append(hints, hint("/radera", "ta bort rad"))
+		hints = append(hints, hint("/radera", "rad"))
 	}
 	return hintLine(hints...)
 }
 
 // rows är höjden på meddelandefönstret: allt utom kanalraden,
-// statusraden och inmatningsraden.
-func (c *chat) rows() int { return max(c.env.bodyHeight()-3, 1) }
+// utkasten, statusraden och inmatningsraden.
+func (c *chat) rows() int { return max(c.env.bodyHeight()-3-len(c.draftLines()), 1) }
 
 func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -196,6 +228,22 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 		return c, nil
 	case hub.ChannelsChanged:
 		c.loadChannels()
+		return c, nil
+	case hub.Drafting:
+		if msg.Text == "" {
+			delete(c.drafts, msg.Session)
+		} else {
+			c.drafts[msg.Session] = draft{msg, time.Now()}
+		}
+		return c, nil
+	case hub.PresenceChanged:
+		c.dropDraftsFromThoseWhoLeft()
+		return c, nil
+	case draftTick:
+		if msg.owner == c {
+			c.draftTimer = false
+			c.shareDraft(c.input.Value())
+		}
 		return c, nil
 	case chatTick:
 		if msg.owner != c {
@@ -215,10 +263,12 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 			return c, goTo(newMenu)
 		case "tab":
 			c.open(c.current + 1)
-			return c, nil
+			return c, c.draftChanged()
 		case "shift+tab":
 			c.open(c.current - 1)
-			return c, nil
+			return c, c.draftChanged()
+		case "ctrl+t":
+			return c.toggleTyping()
 		case "pgup":
 			c.scroll(c.rows() - 1)
 			return c, nil
@@ -237,7 +287,126 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	c.input, cmd = c.input.Update(msg)
-	return c, cmd
+	return c, tea.Batch(cmd, c.draftChanged())
+}
+
+// draftChanged ser till att de andra snart får se det som står på
+// inmatningsraden. Flera ändringar tätt inpå blir en enda uppdatering.
+func (c *chat) draftChanged() tea.Cmd {
+	if c.draftTimer || c.shownDraft(c.input.Value()) == c.draftSent {
+		return nil
+	}
+	c.draftTimer = true
+	return tea.Tick(draftInterval, func(time.Time) tea.Msg { return draftTick{c} })
+}
+
+// shownDraft är det andra får se av texten på inmatningsraden: ingenting
+// om man har valt att dölja sitt skrivande, och aldrig kommandon.
+func (c *chat) shownDraft(text string) string {
+	text = strings.TrimSpace(text)
+	if c.env.account.HideTyping || strings.HasPrefix(text, "/") {
+		return ""
+	}
+	return text
+}
+
+// shareDraft visar texten för de andra i kanalen, om något har ändrats.
+func (c *chat) shareDraft(text string) {
+	text = c.shownDraft(text)
+	if text == c.draftSent || c.env.client == nil {
+		return
+	}
+	c.draftSent = text
+	c.env.deps.Hub.Draft(c.env.client, c.channel().ID, text)
+}
+
+// toggleTyping väljer om andra ska få se vad man skriver medan man
+// skriver. Valet sparas på kontot.
+func (c *chat) toggleTyping() (screen, tea.Cmd) {
+	account, err := c.env.deps.Core.SetHideTyping(c.env.account.ID, !c.env.account.HideTyping)
+	if err != nil {
+		var cmd tea.Cmd
+		c.message, cmd = fail(err)
+		return c, cmd
+	}
+	c.env.account = account
+	if account.HideTyping {
+		c.shareDraft("")
+		c.message, c.good = "Ditt skrivande är dolt för andra.", true
+		return c, nil
+	}
+	c.message, c.good = "Andra ser nu medan du skriver.", true
+	return c, c.draftChanged()
+}
+
+// dropDraftsFromThoseWhoLeft tar bort utkast från konton som inte
+// längre är inne.
+func (c *chat) dropDraftsFromThoseWhoLeft() {
+	if len(c.drafts) == 0 {
+		return
+	}
+	online := map[int64]bool{}
+	for _, p := range c.env.deps.Hub.Online() {
+		online[p.AccountID] = true
+	}
+	for session, d := range c.drafts {
+		if !online[d.AccountID] {
+			delete(c.drafts, session)
+		}
+	}
+}
+
+// draftLines är raderna som visar vad andra skriver i den här kanalen
+// just nu, en rad per person. De tar aldrig mer än en liten del av
+// skärmen: är det många som skriver slås resten ihop till en rad.
+func (c *chat) draftLines() []string {
+	if c.selecting {
+		return nil
+	}
+	var current []draft
+	for _, d := range c.drafts {
+		if d.ChannelID == c.channel().ID && time.Since(d.at) < draftLifetime {
+			current = append(current, d)
+		}
+	}
+	if len(current) == 0 {
+		return nil
+	}
+	sort.Slice(current, func(i, j int) bool {
+		if current[i].Name != current[j].Name {
+			return current[i].Name < current[j].Name
+		}
+		return current[i].Session < current[j].Session
+	})
+	room := 3
+	if c.env.bodyHeight() < 16 {
+		room = 2
+	}
+	var lines []string
+	for i, d := range current {
+		if i == room-1 && len(current) > room {
+			lines = append(lines, styleDim.Render(fmt.Sprintf("… och %d till skriver", len(current)-i)))
+			break
+		}
+		lines = append(lines, c.draftLine(d))
+	}
+	return lines
+}
+
+// draftLine visar ett utkast på en rad. Får det inte plats visas slutet,
+// eftersom det är där det händer.
+func (c *chat) draftLine(d draft) string {
+	const cursor = "▌"
+	label := d.Name + " skriver: "
+	text := d.Text
+	if room := c.env.width - lipgloss.Width(label) - lipgloss.Width(cursor); lipgloss.Width(text) > room {
+		r := []rune(text)
+		for len(r) > 0 && lipgloss.Width(string(r))+1 > room {
+			r = r[1:]
+		}
+		text = "…" + string(r)
+	}
+	return nameColor(d.Name).Render(d.Name) + styleDim.Render(" skriver: "+text+cursor)
 }
 
 // posted tar emot en ny rad från hubben, även ens egna.
@@ -283,9 +452,13 @@ func (c *chat) send() (screen, tea.Cmd) {
 	if text == "" {
 		return c, nil
 	}
-	if text == "/radera" {
+	switch text {
+	case "/radera":
 		c.input.Reset()
 		return c.startSelecting()
+	case "/skriv": // samma som Ctrl+T, för terminaler utan Ctrl
+		c.input.Reset()
+		return c.toggleTyping()
 	}
 	if _, err := c.env.deps.Core.Post(c.env.account.ID, c.channel().ID, text); err != nil {
 		// Texten står kvar så att man kan försöka igen.
@@ -295,6 +468,7 @@ func (c *chat) send() (screen, tea.Cmd) {
 	}
 	// Raden visas när den kommer tillbaka från hubben, som för alla andra.
 	c.input.Reset()
+	c.shareDraft("")
 	c.message, c.offset = "", 0
 	return c, nil
 }
@@ -424,7 +598,8 @@ func nameColor(name string) lipgloss.Style {
 func (c *chat) view() string {
 	e := c.env
 	c.render()
-	rows := c.rows()
+	drafts := c.draftLines()
+	rows := max(e.bodyHeight()-3-len(drafts), 1)
 
 	// Håll den valda raden inom fönstret.
 	if c.selecting {
@@ -477,6 +652,7 @@ func (c *chat) view() string {
 	if c.selecting {
 		input = ""
 	}
+	window = append(window, drafts...)
 	return c.tabs() + "\n" + strings.Join(window, "\n") + "\n" + status + "\n" + input
 }
 

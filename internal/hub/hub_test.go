@@ -135,3 +135,58 @@ func TestKicks(t *testing.T) {
 		t.Fatal("ingen förklaring")
 	}
 }
+
+func TestDraftsReachOthersButAreNeverWorthAKick(t *testing.T) {
+	h := New(10, 5)
+	åsa, _ := h.Join(core.Account{ID: 1, Name: "Åsa"}, "a")
+	bo, _ := h.Join(core.Account{ID: 2, Name: "Bo"}, "b")
+	drain := func(c *Client) (drafts []Drafting) {
+		for {
+			select {
+			case e := <-c.Events:
+				if d, ok := e.(Drafting); ok {
+					drafts = append(drafts, d)
+				}
+			default:
+				return drafts
+			}
+		}
+	}
+	drain(åsa)
+	drain(bo)
+
+	h.Draft(åsa, 7, "hej\x1b[31m på\tdig")
+	got := drain(bo)
+	want := Drafting{Session: åsa.ID, AccountID: 1, Name: "Åsa", ChannelID: 7, Text: "hej[31m på dig"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("Bo fick %+v, väntade %+v", got, want)
+	}
+	if len(drain(åsa)) != 0 {
+		t.Fatal("den som skriver ska inte få sitt eget utkast")
+	}
+
+	// En session som har lämnat syns inte.
+	gone, _ := h.Join(core.Account{ID: 3, Name: "Cia"}, "c")
+	h.Leave(gone)
+	drain(bo)
+	h.Draft(gone, 7, "spöke")
+	if len(drain(bo)) != 0 {
+		t.Fatal("en session som inte är inne fick skicka utkast")
+	}
+
+	// Hur många utkast som än kommer blir Bo inte nedkopplad, och det
+	// finns plats kvar i kön för riktiga rader.
+	for i := 0; i < queueSize*3; i++ {
+		h.Draft(åsa, 7, "skriver och skriver")
+	}
+	if kicked(bo) {
+		t.Fatal("utkast kopplade ner en session")
+	}
+	if free := cap(bo.Events) - len(bo.Events); free < draftRoom-1 {
+		t.Fatalf("utkasten fyllde kön, bara %d platser kvar", free)
+	}
+	h.MessagePosted(core.Message{ID: 1})
+	if kicked(bo) {
+		t.Fatal("en riktig rad efter många utkast kopplade ner sessionen")
+	}
+}

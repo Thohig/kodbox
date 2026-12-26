@@ -83,9 +83,16 @@ Du kan också skapa en kod direkt på servern:
 | **L** | Huvudmenyn | Lägg på |
 | Tab | Chatten | Byt kanal |
 | PgUp/PgDn, ↑↓ | Chatten | Bläddra i historiken |
+| Ctrl+T eller `/skriv` | Chatten | Dölj eller visa ditt skrivande för andra |
 | `/radera` | Chatten | Välj en rad att ta bort (bara sysop) |
 | Esc | Överallt | Tillbaka |
 | Ctrl+C | Överallt | Lägg på |
+
+**Levande skrivande.** I chatten ser de andra i kanalen vad du skriver medan
+du skriver, på en rad under historiken: `Bo skriver: har du provat att byg▌`.
+När du trycker Enter blir det en vanlig rad. Utkast sparas aldrig, så det du
+suddar finns ingenstans efteråt, men det har hunnit synas. Vill du inte det
+trycker du Ctrl+T eller skriver `/skriv`. Valet sparas på kontot.
 
 Sysop kan skapa inbjudningskoder och kanaler, stänga av och öppna konton och
 läsa loggen över vad sysopar har gjort. Att stänga av ett konto bryter dess
@@ -185,6 +192,8 @@ Tre saker är värda att känna till innan du bygger vidare:
   menyval, men det är `core` som säger nej.
 - **Hubben väntar aldrig på en klient.** Varje session har en egen kö. En
   klient som inte hinner med kopplas ner i stället för att bromsa de andra.
+  Utkast i chatten är undantaget: de skickas högst fyra gånger i sekunden per
+  person och hoppas över för en session som ligger efter.
 - **En ny funktion** (privata meddelanden, anslagstavla, projekt, doors) är
   en ny migrering, nya metoder i `core`, en ny skärm i `ui/` och en rad i
   `menuItems` i `ui/menu.go`.
