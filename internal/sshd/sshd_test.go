@@ -1,11 +1,14 @@
 package sshd
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -19,20 +22,47 @@ import (
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
+	"kodbox/internal/relay"
 	"kodbox/internal/store"
 )
 
 // bbs är en riktig server på en ledig port, som testerna ringer upp med
 // en riktig SSH-klient.
+//
+// Med KODBOX_TEST_SPLIT=1 i miljön körs servern delad, med växel och
+// program bakom, så att alla tester kan köras på båda sätten:
+//
+//	KODBOX_TEST_SPLIT=1 go test ./internal/sshd
 type bbs struct {
 	t     *testing.T
 	addr  string
 	core  *core.Core
 	hub   *hub.Hub
 	sysop core.Account
+
+	// Bara i delad drift: stoppa, krascha och starta programmet bakom
+	// växeln. Efter start pekar core och hub på det nya programmet.
+	stopBackend  func()
+	crashBackend func()
+	startBackend func()
 }
 
 func startBBS(t *testing.T, tweak func(*config.Limits)) *bbs {
+	t.Helper()
+	return startBBSWith(t, os.Getenv("KODBOX_TEST_SPLIT") != "", func(cfg *config.Config) {
+		if tweak != nil {
+			tweak(&cfg.Limits)
+		}
+	})
+}
+
+// startSplitBBS startar alltid servern delad.
+func startSplitBBS(t *testing.T, tweak func(*config.Config)) *bbs {
+	t.Helper()
+	return startBBSWith(t, true, tweak)
+}
+
+func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 	t.Helper()
 	cfg := config.Default()
 	cfg.DataDir = t.TempDir()
@@ -41,21 +71,63 @@ func startBBS(t *testing.T, tweak func(*config.Limits)) *bbs {
 	cfg.Limits.GuestsTotal = 100
 	cfg.Limits.CodeAttemptsPerIPPerHour = 1000
 	if tweak != nil {
-		tweak(&cfg.Limits)
+		tweak(&cfg)
 	}
 	db, err := store.Open(cfg.DBPath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
-	c := core.New(db, core.Options{
-		Notifier:      h,
-		ChatRate:      limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),
-		ChatMaxLength: cfg.Limits.ChatMaxLength,
-	})
+	t.Cleanup(func() { db.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	lines := line.New(cfg, c, h, log)
-	srv, err := New(cfg, log, func(t line.Terminal) { lines.Serve(t) })
+	b := &bbs{t: t}
+
+	// newApp motsvarar att programmet startar: ny hubb, nya gränser,
+	// samma databas.
+	newApp := func() *line.Server {
+		b.hub = hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
+		b.core = core.New(db, core.Options{
+			Notifier:      b.hub,
+			ChatRate:      limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),
+			ChatMaxLength: cfg.Limits.ChatMaxLength,
+		})
+		return line.New(cfg, b.core, b.hub, log)
+	}
+
+	var handle Handler
+	if split {
+		// Unix-socketar har kort maxlängd på sökvägen, så den får en
+		// egen kort mapp i stället för testets långa.
+		dir, err := os.MkdirTemp("/tmp", "kb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		cfg.Socket = filepath.Join(dir, "k.sock")
+
+		var backend *relay.Backend
+		b.startBackend = func() {
+			t.Helper()
+			var err error
+			if backend, err = relay.ListenBackend(cfg.SocketPath(), newApp(), log); err != nil {
+				t.Fatal(err)
+			}
+			go backend.Serve()
+		}
+		b.stopBackend = func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			backend.Shutdown(ctx)
+		}
+		b.crashBackend = func() { backend.Close() }
+		b.startBackend()
+		t.Cleanup(func() { backend.Close() })
+		handle = relay.NewGateway(cfg.SocketPath(), cfg.RestartWait(), log).Serve
+	} else {
+		lines := newApp()
+		handle = func(t line.Terminal) { lines.Serve(t) }
+	}
+
+	srv, err := New(cfg, log, handle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +136,10 @@ func startBBS(t *testing.T, tweak func(*config.Limits)) *bbs {
 		t.Fatal(err)
 	}
 	go srv.Serve(l)
-	t.Cleanup(func() {
-		srv.Close()
-		db.Close()
-	})
+	t.Cleanup(func() { srv.Close() })
 
-	b := &bbs{t: t, addr: l.Addr().String(), core: c, hub: h}
-	b.sysop, err = c.CreateSysop("Sysop", newSigner(t).PublicKey())
+	b.addr = l.Addr().String()
+	b.sysop, err = b.core.CreateSysop("Sysop", newSigner(t).PublicKey())
 	if err != nil {
 		t.Fatal(err)
 	}

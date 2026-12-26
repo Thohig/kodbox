@@ -19,6 +19,7 @@ import (
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
+	"kodbox/internal/relay"
 	"kodbox/internal/sshd"
 	"kodbox/internal/store"
 )
@@ -26,7 +27,9 @@ import (
 const usage = `Användning: kodbox [-config fil] <kommando>
 
 Kommandon:
-  serve                       starta servern
+  serve                       starta servern, allt i ett program
+  gateway                     starta bara växeln som håller SSH-linjerna
+  backend                     starta Kodbox bakom växeln
   sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
   invite                      skapa en inbjudningskod
   migrate                     kör databasmigreringar och visa version
@@ -53,14 +56,20 @@ func run(configPath string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if args[0] == "gateway" {
+		return cmdGateway(cfg) // växeln öppnar aldrig databasen
+	}
 	db, err := store.Open(cfg.DBPath())
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 
-	if args[0] == "serve" {
+	switch args[0] {
+	case "serve":
 		return cmdServe(cfg, db)
+	case "backend":
+		return cmdBackend(cfg, db)
 	}
 	app := core.New(db, core.Options{})
 	switch args[0] {
@@ -129,8 +138,8 @@ func cmdInvite(app *core.Core) error {
 	return nil
 }
 
-func cmdServe(cfg config.Config, db *sql.DB) error {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+// newApp sätter ihop hubben, reglerna och sessionshanteringen.
+func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) *line.Server {
 	l := cfg.Limits
 	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
 	app := core.New(db, core.Options{
@@ -138,7 +147,26 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 		ChatRate:      limits.NewRate(l.ChatMessages, l.ChatWindow()),
 		ChatMaxLength: l.ChatMaxLength,
 	})
-	lines := line.New(cfg, app, h, log)
+	return line.New(cfg, app, h, log)
+}
+
+// onSignal kör stop vid Ctrl+C eller SIGTERM, med fem sekunder på sig.
+func onSignal(log *slog.Logger, stop func(context.Context)) {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		cancel()
+		log.Info("stänger")
+		stopCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		stop(stopCtx)
+	}()
+}
+
+// cmdServe kör allt i ett program. Enklast, men en omstart bryter linjerna.
+func cmdServe(cfg config.Config, db *sql.DB) error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	lines := newApp(cfg, db, log)
 	srv, err := sshd.New(cfg, log, func(t line.Terminal) {
 		if lines.Serve(t) {
 			fmt.Fprintln(t, line.RestartNotice)
@@ -148,19 +176,37 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-
-	// Ctrl+C eller SIGTERM: säg till alla som är inne och stäng snyggt.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go func() {
-		<-ctx.Done()
-		log.Info("stänger")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		lines.Shutdown(shutdownCtx)
+	onSignal(log, func(ctx context.Context) {
+		lines.Shutdown(ctx)
 		srv.Close()
-	}()
-
+	})
 	log.Info("Kodbox lyssnar", "adress", cfg.Listen, "databas", cfg.DBPath())
+	return srv.ListenAndServe()
+}
+
+// cmdBackend kör Kodbox bakom växeln. Det är det här programmet som
+// byts ut vid en uppdatering.
+func cmdBackend(cfg config.Config, db *sql.DB) error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	backend, err := relay.ListenBackend(cfg.SocketPath(), newApp(cfg, db, log), log)
+	if err != nil {
+		return err
+	}
+	onSignal(log, backend.Shutdown)
+	log.Info("Kodbox väntar bakom växeln", "socket", cfg.SocketPath(), "databas", cfg.DBPath())
+	return backend.Serve()
+}
+
+// cmdGateway kör växeln: SSH-servern som håller linjerna och kopplar dem
+// till programmet bakom. Den rör aldrig databasen.
+func cmdGateway(cfg config.Config) error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	gateway := relay.NewGateway(cfg.SocketPath(), cfg.RestartWait(), log)
+	srv, err := sshd.New(cfg, log, gateway.Serve)
+	if err != nil {
+		return err
+	}
+	onSignal(log, func(context.Context) { srv.Close() })
+	log.Info("Växeln lyssnar", "adress", cfg.Listen, "socket", cfg.SocketPath())
 	return srv.ListenAndServe()
 }

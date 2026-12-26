@@ -15,6 +15,10 @@ type Config struct {
 	Listen  string `toml:"listen"`
 	DataDir string `toml:"data_dir"`
 	Limits  Limits `toml:"limits"`
+
+	// Bara för delad drift (kodbox gateway + kodbox backend).
+	Socket             string `toml:"socket"`               // tom = kodbox.sock i data_dir
+	RestartWaitSeconds int    `toml:"restart_wait_seconds"` // så länge håller växeln linjen
 }
 
 type Limits struct {
@@ -35,8 +39,9 @@ type Limits struct {
 // Default ger de värden som gäller när inget annat står i konfigfilen.
 func Default() Config {
 	return Config{
-		Listen:  "127.0.0.1:2222",
-		DataDir: "data",
+		Listen:             "127.0.0.1:2222",
+		DataDir:            "data",
+		RestartWaitSeconds: 60,
 		Limits: Limits{
 			ConnectionsPerIPPerMinute: 10,
 			MaxSessions:               200,
@@ -90,6 +95,9 @@ func (c Config) validate() error {
 			return fmt.Errorf("limits.%s måste vara större än 0", name)
 		}
 	}
+	if c.RestartWaitSeconds <= 0 {
+		return errors.New("restart_wait_seconds måste vara större än 0")
+	}
 	if c.Listen == "" || c.DataDir == "" {
 		return errors.New("listen och data_dir får inte vara tomma")
 	}
@@ -98,6 +106,18 @@ func (c Config) validate() error {
 
 func (c Config) DBPath() string      { return filepath.Join(c.DataDir, "kodbox.db") }
 func (c Config) HostKeyPath() string { return filepath.Join(c.DataDir, "host_ed25519") }
+
+// SocketPath är där växeln och programmet bakom den möts.
+func (c Config) SocketPath() string {
+	if c.Socket != "" {
+		return c.Socket
+	}
+	return filepath.Join(c.DataDir, "kodbox.sock")
+}
+
+func (c Config) RestartWait() time.Duration {
+	return time.Duration(c.RestartWaitSeconds) * time.Second
+}
 
 func (l Limits) GuestTimeout() time.Duration {
 	return time.Duration(l.GuestTimeoutSeconds) * time.Second

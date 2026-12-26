@@ -4,6 +4,11 @@
 listen   = "127.0.0.1:2222"       # sätt "0.0.0.0:2222" för att nå servern utifrån
 data_dir = "data"                 # här hamnar databasen och värdnyckeln
 
+# Delad drift: "kodbox gateway" håller SSH-linjerna och "kodbox backend" är
+# resten. Då kan backend startas om utan att någon tappar linjen.
+# socket = "data/kodbox.sock"     # där de två möts; standard är kodbox.sock i data_dir
+restart_wait_seconds = 60         # så länge håller växeln linjen medan backend är borta
+
 [limits]
 connections_per_ip_per_minute = 10
 max_sessions                  = 200   # alla sessioner sammanlagt

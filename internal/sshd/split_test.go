@@ -1,0 +1,165 @@
+package sshd
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"kodbox/internal/config"
+)
+
+// hungUp säger om servern har lagt på.
+func (tm *term) hungUp() bool {
+	select {
+	case <-tm.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestBackendRestartKeepsEveryoneOnTheLine(t *testing.T) {
+	b := startSplitBBS(t, nil)
+	åsaAccount, åsaKey := b.member("Åsa")
+	_, boKey := b.member("Bo")
+
+	åsa := b.dial("x", åsaKey, 80, 24)
+	bo := b.dial("x", boKey, 38, 20)
+	guest := b.dial("x", newSigner(t), 80, 24)
+	åsa.expect("Lägg på")
+	bo.expect("Lägg på")
+	guest.expect("Kod:")
+	åsa.press("c")
+	åsa.expect("Här är det tomt")
+	åsa.typeLine("Skrivet före uppdateringen")
+	åsa.expect("Åsa: Skrivet före uppdateringen")
+	// Bo skriver en rad som Åsa ser i chatten. Den ska räknas som läst
+	// även efter omstarten.
+	bo.press("c")
+	bo.expect("Åsa: Skrivet före uppdateringen")
+	bo.typeLine("Bo före")
+	åsa.expect("Bo: Bo före")
+
+	// Uppdateringen börjar: programmet bakom växeln stängs.
+	b.stopBackend()
+	for _, tm := range []*term{åsa, bo, guest} {
+		tm.expect("Ett ögonblick, Kodbox uppdateras")
+		if tm.altScreen() {
+			t.Fatal("terminalen lämnades i alternativskärmen under väntan")
+		}
+	}
+	// Det man skriver under tiden kastas. Annars hade det här L:et
+	// hamnat i huvudmenyn efteråt och lagt på.
+	åsa.press("l")
+	time.Sleep(300 * time.Millisecond)
+
+	// Den nya versionen startar.
+	b.startBackend()
+	åsa.expect("Välkommen, Åsa!")
+	bo.expect("Välkommen, Bo!")
+	bo.expect("▓▒░ KODBOX ░▒▓") // Bo har fortfarande sin smala terminal
+	guest.expect("Kod:")
+	time.Sleep(300 * time.Millisecond)
+	for _, tm := range []*term{åsa, bo, guest} {
+		if tm.hungUp() {
+			t.Fatalf("linjen bröts av omstarten. Skärmen:\n%s", tm.text())
+		}
+	}
+	if news, err := b.core.SinceLast(åsaAccount.ID, 1); err != nil || len(news) != 0 {
+		t.Fatalf("läsmärket sparades inte före omstarten: %+v, %v", news, err)
+	}
+	if online := b.hub.Online(); len(online) != 2 {
+		t.Fatalf("inne i den nya versionen: %+v", online)
+	}
+
+	// Allt fungerar som förut, och historiken finns kvar.
+	åsa.press("c")
+	åsa.expect("Åsa: Skrivet före uppdateringen")
+	bo.press("c")
+	bo.expect("Åsa: Skrivet före uppdateringen")
+	bo.typeLine("Skrivet efter")
+	åsa.expect("Bo: Skrivet efter")
+
+	// Och Lägg på lägger fortfarande på.
+	åsa.press("\x1b")
+	åsa.expect("Sedan sist")
+	åsa.press("l")
+	åsa.expect("NO CARRIER")
+	åsa.expectHangUp()
+}
+
+func TestBackendCrashKeepsTheLine(t *testing.T) {
+	b := startSplitBBS(t, nil)
+	_, key := b.member("Åsa")
+	tm := b.dial("x", key, 80, 24)
+	tm.expect("Lägg på")
+	tm.press("c")
+	tm.expect("Här är det tomt")
+
+	// Programmet försvinner utan att hinna städa terminalen.
+	b.crashBackend()
+	tm.expect("Ett ögonblick, Kodbox uppdateras")
+	if tm.altScreen() {
+		t.Fatal("växeln återställde inte terminalen efter kraschen")
+	}
+	b.startBackend()
+	tm.expect("Välkommen, Åsa!")
+	if tm.hungUp() {
+		t.Fatal("linjen bröts av kraschen")
+	}
+}
+
+func TestBackendGoneTooLongHangsUp(t *testing.T) {
+	b := startSplitBBS(t, func(cfg *config.Config) { cfg.RestartWaitSeconds = 1 })
+	_, key := b.member("Åsa")
+	tm := b.dial("x", key, 80, 24)
+	tm.expect("Lägg på")
+
+	b.stopBackend()
+	tm.expect("Kodbox svarar inte just nu")
+	tm.expect("NO CARRIER")
+	tm.expectHangUp()
+}
+
+func TestCallingDuringRestartWaits(t *testing.T) {
+	b := startSplitBBS(t, nil)
+	_, key := b.member("Åsa")
+	b.stopBackend()
+
+	tm := b.dial("x", key, 80, 24)
+	tm.expect("Ett ögonblick, Kodbox startar")
+	b.startBackend()
+	tm.expect("Välkommen, Åsa!")
+}
+
+func TestBanStillBreaksTheLineThroughTheGateway(t *testing.T) {
+	b := startSplitBBS(t, nil)
+	åsa, key := b.member("Åsa")
+	tm := b.dial("x", key, 80, 24)
+	tm.expect("Lägg på")
+
+	if err := b.core.DisableAccount(b.sysop.ID, åsa.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	tm.expect("kontot är avstängt")
+	tm.expectHangUp() // växeln håller inte kvar en avstängd användare
+}
+
+// TestWindowResize körs på det sätt som KODBOX_TEST_SPLIT anger.
+func TestWindowResize(t *testing.T) {
+	b := startBBS(t, nil)
+	_, key := b.member("Åsa")
+	tm := b.dial("x", key, 38, 20)
+	tm.expect("▓▒░ KODBOX ░▒▓")
+
+	tm.mu.Lock()
+	tm.emu.Resize(80, 24)
+	tm.mu.Unlock()
+	if err := tm.session.WindowChange(24, 80); err != nil {
+		t.Fatal(err)
+	}
+	tm.expect("██╗")
+	if strings.Contains(tm.text(), "▓▒░") {
+		t.Fatal("den smala logotypen står kvar efter att fönstret blev större")
+	}
+}
