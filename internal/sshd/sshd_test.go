@@ -1,0 +1,470 @@
+package sshd
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"io"
+	"log/slog"
+	"net"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	gossh "golang.org/x/crypto/ssh"
+
+	"kodbox/internal/config"
+	"kodbox/internal/core"
+	"kodbox/internal/hub"
+	"kodbox/internal/limits"
+	"kodbox/internal/store"
+)
+
+// bbs är en riktig server på en ledig port, som testerna ringer upp med
+// en riktig SSH-klient.
+type bbs struct {
+	t     *testing.T
+	addr  string
+	core  *core.Core
+	hub   *hub.Hub
+	sysop core.Account
+}
+
+func startBBS(t *testing.T, tweak func(*config.Limits)) *bbs {
+	t.Helper()
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.Limits.ConnectionsPerIPPerMinute = 1000
+	cfg.Limits.GuestsPerIP = 100
+	cfg.Limits.GuestsTotal = 100
+	cfg.Limits.CodeAttemptsPerIPPerHour = 1000
+	if tweak != nil {
+		tweak(&cfg.Limits)
+	}
+	db, err := store.Open(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
+	c := core.New(db, core.Options{
+		Notifier:      h,
+		ChatRate:      limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),
+		ChatMaxLength: cfg.Limits.ChatMaxLength,
+	})
+	srv, err := New(cfg, c, h, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(l)
+	t.Cleanup(func() {
+		srv.ssh.Close()
+		db.Close()
+	})
+
+	b := &bbs{t: t, addr: l.Addr().String(), core: c, hub: h}
+	b.sysop, err = c.CreateSysop("Sysop", newSigner(t).PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func newSigner(t *testing.T) gossh.Signer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := gossh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+// member skapar ett medlemskonto och ger tillbaka dess nyckel.
+func (b *bbs) member(name string) (core.Account, gossh.Signer) {
+	b.t.Helper()
+	code, err := b.core.CreateInvite(b.sysop.ID)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	signer := newSigner(b.t)
+	account, err := b.core.Register(code, name, signer.PublicKey())
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return account, signer
+}
+
+func (b *bbs) connect(user string, auth ...gossh.AuthMethod) (*gossh.Client, error) {
+	return gossh.Dial("tcp", b.addr, &gossh.ClientConfig{
+		User:            user,
+		Auth:            auth,
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+}
+
+func (b *bbs) client(user string, signer gossh.Signer) *gossh.Client {
+	b.t.Helper()
+	client, err := b.connect(user, gossh.PublicKeys(signer))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.t.Cleanup(func() { client.Close() })
+	return client
+}
+
+// term är en uppringd terminal: det som skrivs hamnar hos servern och
+// allt servern ritar samlas i en buffert.
+type term struct {
+	t       *testing.T
+	session *gossh.Session
+	stdin   io.Writer
+	mu      sync.Mutex
+	out     strings.Builder
+	closed  chan struct{}
+}
+
+// dial ringer upp med en terminal i given storlek.
+func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
+	b.t.Helper()
+	session, err := b.client(user, signer).NewSession()
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	tm := &term{t: b.t, session: session, closed: make(chan struct{})}
+	tm.stdin, _ = session.StdinPipe()
+	stdout, _ := session.StdoutPipe()
+	if err := session.RequestPty("xterm-256color", rows, cols, gossh.TerminalModes{}); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := session.Shell(); err != nil {
+		b.t.Fatal(err)
+	}
+	go func() {
+		defer close(tm.closed)
+		buf := make([]byte, 4096)
+		for {
+			n, err := stdout.Read(buf)
+			tm.mu.Lock()
+			tm.out.Write(buf[:n])
+			tm.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return tm
+}
+
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-_]`)
+
+// text är allt som ritats hittills, utan styrkoder.
+func (tm *term) text() string {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return ansi.ReplaceAllString(tm.out.String(), "")
+}
+
+// expect väntar tills texten har dykt upp på skärmen. Texten bör vara
+// ett enda ord, eftersom mellanslag kan ritas som markörflyttar.
+func (tm *term) expect(want string) {
+	tm.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(tm.text(), want) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tm.t.Fatalf("väntade förgäves på %q. Skärmen:\n%s", want, tm.text())
+}
+
+// typeLine skriver en rad och trycker Enter.
+func (tm *term) typeLine(s string) { io.WriteString(tm.stdin, s+"\r") }
+
+func (tm *term) press(keys string) { io.WriteString(tm.stdin, keys) }
+
+// expectHangUp väntar på att servern lägger på.
+func (tm *term) expectHangUp() {
+	tm.t.Helper()
+	select {
+	case <-tm.closed:
+	case <-time.After(8 * time.Second):
+		tm.t.Fatalf("servern lade inte på. Skärmen:\n%s", tm.text())
+	}
+}
+
+// --- Inget annat än terminalprogrammet ---
+
+func TestOnlyKeyLogin(t *testing.T) {
+	b := startBBS(t, nil)
+	if _, err := b.connect("sysop", gossh.Password("hemligt")); err == nil {
+		t.Fatal("lösenord godkändes")
+	}
+	answer := func(string, string, []string, []bool) ([]string, error) { return nil, nil }
+	if _, err := b.connect("sysop", gossh.KeyboardInteractive(answer)); err == nil {
+		t.Fatal("keyboard-interactive godkändes")
+	}
+	if _, err := b.connect("sysop"); err == nil {
+		t.Fatal("inloggning utan nyckel godkändes")
+	}
+}
+
+func TestNoShellExecSftpOrForwarding(t *testing.T) {
+	b := startBBS(t, nil)
+	_, signer := b.member("Åsa")
+	client := b.client("åsa", signer)
+
+	session, _ := client.NewSession()
+	if out, err := session.CombinedOutput("id"); err == nil {
+		t.Fatalf("exec gick igenom: %q", out)
+	}
+
+	session, _ = client.NewSession()
+	if err := session.RequestSubsystem("sftp"); err == nil {
+		t.Fatal("SFTP gick igenom")
+	}
+
+	// Utan terminal: ingen session, bara en förklaring.
+	session, _ = client.NewSession()
+	out, _ := session.StdoutPipe()
+	if err := session.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(out)
+	if err := session.Wait(); err == nil || !strings.Contains(string(text), "terminal") {
+		t.Fatalf("utan terminal: %q, %v", text, err)
+	}
+
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	if conn, err := client.Dial("tcp", target.Addr().String()); err == nil {
+		conn.Close()
+		t.Fatal("port forwarding (-L) gick igenom")
+	}
+	if l, err := client.Listen("tcp", "127.0.0.1:0"); err == nil {
+		l.Close()
+		t.Fatal("omvänd port forwarding (-R) gick igenom")
+	}
+	if l, err := client.ListenUnix("/tmp/kodbox-test.sock"); err == nil {
+		l.Close()
+		t.Fatal("forwarding av unix-socket gick igenom")
+	}
+}
+
+// --- Inringning ---
+
+func TestUnknownKeyOnlyGetsTheCodeScreen(t *testing.T) {
+	b := startBBS(t, nil)
+	// Användarnamnet "Sysop" ger ingenting: kontot avgörs av nyckeln.
+	tm := b.dial("Sysop", newSigner(t), 80, 24)
+	tm.expect("Kod:")
+
+	// Menyns tangenter gör ingenting här, de hamnar bara i kodfältet.
+	tm.press("csl")
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(tm.text(), "Huvudmeny") {
+		t.Fatal("gästen kom förbi kodskärmen")
+	}
+	if online := b.hub.Online(); len(online) != 0 {
+		t.Fatalf("gästen syns som inloggad: %+v", online)
+	}
+}
+
+func TestRegisterWithInviteCode(t *testing.T) {
+	b := startBBS(t, nil)
+	code, _ := b.core.CreateInvite(b.sysop.ID)
+	signer := newSigner(t)
+
+	tm := b.dial("vemsomhelst", signer, 80, 24)
+	tm.expect("Kod:")
+	tm.typeLine("FELFE-LFELF-ELFEL-FELFE")
+	tm.expect("ogiltig")
+	tm.typeLine(strings.ToLower(code))
+	tm.expect("Namn:")
+	tm.typeLine("Sysop") // upptaget
+	tm.expect("upptaget")
+	tm.typeLine("Åsa-Örjan")
+	tm.expect("Huvudmeny")
+	tm.expect("Åsa-Örjan")
+
+	if online := b.hub.Online(); len(online) != 1 || online[0].Name != "Åsa-Örjan" {
+		t.Fatalf("Online = %+v", online)
+	}
+	tm.press("l")
+	tm.expect("CARRIER")
+	tm.expectHangUp()
+	if online := b.hub.Online(); len(online) != 0 {
+		t.Fatalf("kvar efter Lägg på: %+v", online)
+	}
+
+	// Nästa gång känns nyckeln igen, oavsett användarnamn.
+	tm = b.dial("root", signer, 80, 24)
+	tm.expect("Huvudmeny")
+	tm.expect("Åsa-Örjan")
+}
+
+func TestAddSecondKeyWithKeyCode(t *testing.T) {
+	b := startBBS(t, nil)
+	åsa, _ := b.member("Åsa")
+	code, _ := b.core.CreateKeyCode(åsa.ID)
+
+	laptop := newSigner(t)
+	tm := b.dial("x", laptop, 80, 24)
+	tm.expect("Kod:")
+	tm.typeLine(code)
+	tm.expect("Huvudmeny")
+	if got, err := b.core.Login(laptop.PublicKey()); err != nil || got.ID != åsa.ID {
+		t.Fatalf("den nya nyckeln hör till %+v, %v", got, err)
+	}
+}
+
+func TestCodeAttemptsPerConnection(t *testing.T) {
+	b := startBBS(t, nil)
+	tm := b.dial("x", newSigner(t), 80, 24)
+	tm.expect("Kod:")
+	for i := 0; i < 4; i++ {
+		tm.typeLine("FELFE-LFELF-ELFEL-FELFE")
+	}
+	tm.expect("kodförsök")
+	tm.expectHangUp()
+}
+
+func TestCodeAttemptsPerIP(t *testing.T) {
+	b := startBBS(t, func(l *config.Limits) { l.CodeAttemptsPerIPPerHour = 2 })
+	code, _ := b.core.CreateInvite(b.sysop.ID)
+	for i := 0; i < 2; i++ {
+		tm := b.dial("x", newSigner(t), 80, 24)
+		tm.expect("Kod:")
+		tm.typeLine("FELFE-LFELF-ELFEL-FELFE")
+		tm.expect("ogiltig")
+	}
+	// Tredje försöket från samma adress nekas, även med rätt kod.
+	tm := b.dial("x", newSigner(t), 80, 24)
+	tm.expect("Kod:")
+	tm.typeLine(code)
+	tm.expect("kodförsök")
+	tm.expectHangUp()
+	if _, err := b.core.CheckCode(code); err != nil {
+		t.Fatal("koden förbrukades trots spärren")
+	}
+}
+
+func TestGuestLimits(t *testing.T) {
+	b := startBBS(t, func(l *config.Limits) { l.GuestsPerIP = 2 })
+	first := b.dial("x", newSigner(t), 80, 24)
+	first.expect("Kod:")
+	b.dial("x", newSigner(t), 80, 24).expect("Kod:")
+	third := b.dial("x", newSigner(t), 80, 24)
+	third.expect("oregistrerade")
+	third.expectHangUp()
+
+	// Medlemmar räknas inte som gäster.
+	_, signer := b.member("Åsa")
+	b.dial("x", signer, 80, 24).expect("Huvudmeny")
+
+	// När en gäst lägger på blir platsen ledig.
+	first.press("\x03")
+	first.expectHangUp()
+	b.dial("x", newSigner(t), 80, 24).expect("Kod:")
+}
+
+func TestGuestTimeout(t *testing.T) {
+	b := startBBS(t, func(l *config.Limits) { l.GuestTimeoutSeconds = 1 })
+	tm := b.dial("x", newSigner(t), 80, 24)
+	tm.expect("Kod:")
+	tm.expect("gick")
+	tm.expectHangUp()
+
+	// En medlem har ingen sådan tidsgräns.
+	_, signer := b.member("Åsa")
+	member := b.dial("x", signer, 80, 24)
+	member.expect("Huvudmeny")
+	time.Sleep(1500 * time.Millisecond)
+	select {
+	case <-member.closed:
+		t.Fatal("medlemmen kopplades ner av gästgränsen")
+	default:
+	}
+}
+
+func TestConnectionRatePerIP(t *testing.T) {
+	b := startBBS(t, func(l *config.Limits) { l.ConnectionsPerIPPerMinute = 3 })
+	signer := newSigner(t)
+	for i := 0; i < 3; i++ {
+		b.client("x", signer)
+	}
+	if client, err := b.connect("x", gossh.PublicKeys(signer)); err == nil {
+		client.Close()
+		t.Fatal("fjärde anslutningen inom en minut släpptes igenom")
+	}
+}
+
+// --- Sessioner ---
+
+func TestSessionsPerAccount(t *testing.T) {
+	b := startBBS(t, func(l *config.Limits) { l.SessionsPerAccount = 2 })
+	_, signer := b.member("Åsa")
+	b.dial("x", signer, 80, 24).expect("Huvudmeny")
+	b.dial("x", signer, 80, 24).expect("Huvudmeny")
+	third := b.dial("x", signer, 80, 24)
+	third.expect("enheter")
+	third.expectHangUp()
+	if online := b.hub.Online(); len(online) != 1 || online[0].Sessions != 2 {
+		t.Fatalf("Online = %+v", online)
+	}
+}
+
+func TestDisableBreaksLiveSessions(t *testing.T) {
+	b := startBBS(t, nil)
+	åsa, åsaKey := b.member("Åsa")
+	_, boKey := b.member("Bo")
+
+	phone := b.dial("x", åsaKey, 40, 20)
+	laptop := b.dial("x", åsaKey, 80, 24)
+	bo := b.dial("x", boKey, 80, 24)
+	phone.expect("Huvudmeny")
+	laptop.expect("Huvudmeny")
+	bo.expect("Huvudmeny")
+
+	if err := b.core.DisableAccount(b.sysop.ID, åsa.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tm := range []*term{phone, laptop} {
+		tm.expect("avstängt")
+		tm.expectHangUp()
+	}
+	select {
+	case <-bo.closed:
+		t.Fatal("fel konto kopplades ner")
+	default:
+	}
+	// Och kontot kommer inte in igen.
+	again := b.dial("x", åsaKey, 80, 24)
+	again.expect("avstängt")
+	again.expectHangUp()
+	if strings.Contains(again.text(), "Huvudmeny") {
+		t.Fatal("avstängt konto kom in")
+	}
+}
+
+func TestCtrlCHangsUp(t *testing.T) {
+	b := startBBS(t, nil)
+	_, signer := b.member("Åsa")
+	tm := b.dial("x", signer, 80, 24)
+	tm.expect("Huvudmeny")
+	tm.press("\x03")
+	tm.expect("CARRIER")
+	tm.expectHangUp()
+}

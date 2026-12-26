@@ -2,16 +2,23 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"kodbox/internal/config"
 	"kodbox/internal/core"
+	"kodbox/internal/hub"
+	"kodbox/internal/limits"
+	"kodbox/internal/sshd"
 	"kodbox/internal/store"
 )
 
@@ -51,6 +58,9 @@ func run(configPath string, args []string) error {
 	}
 	defer db.Close()
 
+	if args[0] == "serve" {
+		return cmdServe(cfg, db)
+	}
 	app := core.New(db, core.Options{})
 	switch args[0] {
 	case "sysop":
@@ -116,4 +126,33 @@ func cmdInvite(app *core.Core) error {
 	}
 	fmt.Printf("Inbjudningskod: %s\nGäller en gång, i sju dagar. Den går inte att visa igen.\n", code)
 	return nil
+}
+
+func cmdServe(cfg config.Config, db *sql.DB) error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	l := cfg.Limits
+	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
+	app := core.New(db, core.Options{
+		Notifier:      h,
+		ChatRate:      limits.NewRate(l.ChatMessages, l.ChatWindow()),
+		ChatMaxLength: l.ChatMaxLength,
+	})
+	srv, err := sshd.New(cfg, app, h, log)
+	if err != nil {
+		return err
+	}
+
+	// Ctrl+C eller SIGTERM: säg till alla som är inne och stäng snyggt.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		log.Info("stänger")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shutdownCtx)
+	}()
+
+	log.Info("Kodbox lyssnar", "adress", cfg.Listen, "databas", cfg.DBPath())
+	return srv.ListenAndServe()
 }

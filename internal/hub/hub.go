@@ -1,0 +1,198 @@
+// Package hub håller reda på vilka som är inne just nu och sprider
+// händelser (nya chattrader, närvaro) till deras sessioner.
+//
+// Hubben väntar aldrig på en session. Varje session har en egen kö med
+// plats för ett antal händelser; är kön full har klienten inte hunnit med
+// och kopplas ner, i stället för att bromsa alla andra.
+package hub
+
+import (
+	"errors"
+	"sort"
+	"sync"
+	"time"
+
+	"kodbox/internal/core"
+)
+
+// Händelser som skickas till sessionerna.
+type (
+	Posted          struct{ core.Message }
+	Deleted         struct{ core.Message }
+	PresenceChanged struct{}
+	ChannelsChanged struct{}
+)
+
+var (
+	ErrFull            = errors.New("alla linjer är upptagna, försök igen om en stund")
+	ErrTooManySessions = errors.New("du är redan inne från för många enheter")
+)
+
+// queueSize är hur många händelser en session får ligga efter.
+const queueSize = 64
+
+// Client är en inloggad session.
+type Client struct {
+	AccountID   int64
+	Name        string
+	Fingerprint string
+	Since       time.Time
+
+	// Events ska läsas av sessionen tills Done stängs.
+	Events chan any
+
+	done   chan struct{}
+	once   sync.Once
+	reason string
+}
+
+// Done stängs när sessionen ska brytas. Reason säger varför.
+func (c *Client) Done() <-chan struct{} { return c.done }
+
+// Reason är giltig först när Done är stängd.
+func (c *Client) Reason() string { return c.reason }
+
+func (c *Client) kick(reason string) {
+	c.once.Do(func() {
+		c.reason = reason
+		close(c.done)
+	})
+}
+
+type Hub struct {
+	mu            sync.Mutex
+	clients       map[*Client]struct{}
+	maxTotal      int
+	maxPerAccount int
+}
+
+func New(maxTotal, maxPerAccount int) *Hub {
+	return &Hub{clients: map[*Client]struct{}{}, maxTotal: maxTotal, maxPerAccount: maxPerAccount}
+}
+
+// Join registrerar en ny session för kontot, om gränserna tillåter det.
+// Varje lyckat Join ska följas av ett Leave.
+func (h *Hub) Join(a core.Account, fingerprint string) (*Client, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.clients) >= h.maxTotal {
+		return nil, ErrFull
+	}
+	sessions := 0
+	for c := range h.clients {
+		if c.AccountID == a.ID {
+			sessions++
+		}
+	}
+	if sessions >= h.maxPerAccount {
+		return nil, ErrTooManySessions
+	}
+	c := &Client{
+		AccountID:   a.ID,
+		Name:        a.Name,
+		Fingerprint: fingerprint,
+		Since:       time.Now(),
+		Events:      make(chan any, queueSize),
+		done:        make(chan struct{}),
+	}
+	h.clients[c] = struct{}{}
+	h.broadcastLocked(PresenceChanged{})
+	return c, nil
+}
+
+func (h *Hub) Leave(c *Client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.clients[c]; !ok {
+		return
+	}
+	delete(h.clients, c)
+	h.broadcastLocked(PresenceChanged{})
+}
+
+// Presence är ett konto som är inne, med en eller flera sessioner.
+type Presence struct {
+	AccountID int64
+	Name      string
+	Sessions  int
+	Since     time.Time // den äldsta sessionen
+}
+
+// Online listar vilka som är inne just nu, den som varit inne längst först.
+func (h *Hub) Online() []Presence {
+	h.mu.Lock()
+	byAccount := map[int64]*Presence{}
+	for c := range h.clients {
+		p := byAccount[c.AccountID]
+		if p == nil {
+			p = &Presence{AccountID: c.AccountID, Name: c.Name, Since: c.Since}
+			byAccount[c.AccountID] = p
+		}
+		p.Sessions++
+		if c.Since.Before(p.Since) {
+			p.Since = c.Since
+		}
+	}
+	h.mu.Unlock()
+
+	list := make([]Presence, 0, len(byAccount))
+	for _, p := range byAccount {
+		list = append(list, *p)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].Since.Equal(list[j].Since) {
+			return list[i].Since.Before(list[j].Since)
+		}
+		return list[i].Name < list[j].Name
+	})
+	return list
+}
+
+// broadcastLocked lägger händelsen i varje sessions kö utan att vänta.
+func (h *Hub) broadcastLocked(event any) {
+	for c := range h.clients {
+		select {
+		case c.Events <- event:
+		default:
+			c.kick("Linjen bröts: din anslutning hann inte med.")
+		}
+	}
+}
+
+func (h *Hub) broadcast(event any) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.broadcastLocked(event)
+}
+
+// kickWhere bryter alla sessioner som matchar.
+func (h *Hub) kickWhere(match func(*Client) bool, reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if match(c) {
+			c.kick(reason)
+		}
+	}
+}
+
+// Shutdown bryter alla sessioner, till exempel när servern stängs.
+func (h *Hub) Shutdown(reason string) {
+	h.kickWhere(func(*Client) bool { return true }, reason)
+}
+
+// Metoderna nedan gör hubben till en core.Notifier.
+
+func (h *Hub) MessagePosted(m core.Message)  { h.broadcast(Posted{m}) }
+func (h *Hub) MessageDeleted(m core.Message) { h.broadcast(Deleted{m}) }
+func (h *Hub) ChannelsChanged()              { h.broadcast(ChannelsChanged{}) }
+
+func (h *Hub) AccountDisabled(accountID int64) {
+	h.kickWhere(func(c *Client) bool { return c.AccountID == accountID },
+		"Linjen bröts: kontot är avstängt.")
+}
+
+func (h *Hub) KeyRemoved(fingerprint string) {
+	h.kickWhere(func(c *Client) bool { return c.Fingerprint == fingerprint },
+		"Linjen bröts: nyckeln är borttagen från kontot.")
+}

@@ -1,0 +1,141 @@
+package hub
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"kodbox/internal/core"
+)
+
+var (
+	åsa = core.Account{ID: 1, Name: "Åsa"}
+	bo  = core.Account{ID: 2, Name: "Bo"}
+)
+
+func join(t *testing.T, h *Hub, a core.Account, fp string) *Client {
+	t.Helper()
+	c, err := h.Join(a, fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func kicked(c *Client) bool {
+	select {
+	case <-c.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+func drain(c *Client) (events []any) {
+	for {
+		select {
+		case e := <-c.Events:
+			events = append(events, e)
+		default:
+			return events
+		}
+	}
+}
+
+func TestSessionLimits(t *testing.T) {
+	h := New(3, 2)
+	join(t, h, åsa, "a1")
+	second := join(t, h, åsa, "a2")
+	if _, err := h.Join(åsa, "a3"); !errors.Is(err, ErrTooManySessions) {
+		t.Fatalf("tredje sessionen för samma konto: %v", err)
+	}
+	join(t, h, bo, "b1")
+	if _, err := h.Join(core.Account{ID: 3, Name: "Cia"}, "c1"); !errors.Is(err, ErrFull) {
+		t.Fatalf("över totalgränsen: %v", err)
+	}
+	h.Leave(second)
+	h.Leave(second) // två Leave ska inte ställa till något
+	join(t, h, åsa, "a3")
+}
+
+func TestOnline(t *testing.T) {
+	h := New(10, 5)
+	a1 := join(t, h, åsa, "a1")
+	a1.Since = time.Now().Add(-time.Hour)
+	join(t, h, bo, "b1")
+	join(t, h, åsa, "a2")
+
+	online := h.Online()
+	if len(online) != 2 || online[0].Name != "Åsa" || online[0].Sessions != 2 || online[1].Name != "Bo" {
+		t.Fatalf("Online = %+v", online)
+	}
+	h.Leave(a1)
+	if online := h.Online(); len(online) != 2 || online[1].Sessions+online[0].Sessions != 2 {
+		t.Fatalf("efter Leave: %+v", online)
+	}
+}
+
+func TestBroadcast(t *testing.T) {
+	h := New(10, 5)
+	a := join(t, h, åsa, "a1")
+	b := join(t, h, bo, "b1")
+	drain(a)
+	drain(b)
+
+	h.MessagePosted(core.Message{ID: 7, Body: "hej"})
+	for _, c := range []*Client{a, b} {
+		events := drain(c)
+		if p, ok := events[0].(Posted); len(events) != 1 || !ok || p.ID != 7 {
+			t.Fatalf("%s fick %+v", c.Name, events)
+		}
+	}
+}
+
+func TestSlowClientIsDroppedAndOthersAreNotHeldUp(t *testing.T) {
+	h := New(10, 5)
+	slow := join(t, h, åsa, "a1")
+	fast := join(t, h, bo, "b1")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < queueSize*3; i++ {
+			h.MessagePosted(core.Message{ID: int64(i)})
+			drain(fast) // den snabba läser, den långsamma läser aldrig
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("utskicket fastnade på den långsamma klienten")
+	}
+	if !kicked(slow) {
+		t.Fatal("den långsamma klienten kopplades inte ner")
+	}
+	if kicked(fast) {
+		t.Fatal("den snabba klienten kopplades ner")
+	}
+}
+
+func TestKicks(t *testing.T) {
+	h := New(10, 5)
+	a1 := join(t, h, åsa, "a1")
+	a2 := join(t, h, åsa, "a2")
+	b := join(t, h, bo, "b1")
+
+	h.KeyRemoved("a2")
+	if kicked(a1) || !kicked(a2) || kicked(b) {
+		t.Fatal("KeyRemoved ska bara bryta sessionen med den nyckeln")
+	}
+	h.AccountDisabled(åsa.ID)
+	if !kicked(a1) || kicked(b) {
+		t.Fatal("AccountDisabled ska bryta kontots alla sessioner och inga andra")
+	}
+	if a1.Reason() == "" {
+		t.Fatal("ingen förklaring")
+	}
+	h.Shutdown("stänger")
+	if !kicked(b) {
+		t.Fatal("Shutdown ska bryta alla")
+	}
+}

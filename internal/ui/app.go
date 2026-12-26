@@ -1,0 +1,190 @@
+// Package ui är Kodbox gränssnitt: ett Bubble Tea-program per anslutning.
+//
+// App är ramen. Den äger fönsterstorleken, ritar rubrik och fotrad och
+// visar en skärm i taget. Varje skärm ligger i en egen fil. En ny funktion
+// (privata meddelanden, anslagstavla, doors ...) blir en ny skärm och en
+// rad i menyn.
+//
+// Gränssnittet bestämmer aldrig vad någon får göra. Det frågar core, som
+// kontrollerar behörigheten vid varje anrop.
+package ui
+
+import (
+	"errors"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"golang.org/x/crypto/ssh"
+
+	"kodbox/internal/config"
+	"kodbox/internal/core"
+	"kodbox/internal/hub"
+	"kodbox/internal/limits"
+)
+
+// Deps är det som är gemensamt för alla anslutningar.
+type Deps struct {
+	Core     *core.Core
+	Hub      *hub.Hub
+	Limits   config.Limits
+	CodeRate *limits.Rate // kodförsök per IP
+}
+
+// Conn beskriver en anslutning.
+type Conn struct {
+	Key           ssh.PublicKey
+	IP            string
+	Width, Height int
+
+	// Account och Client är satta när nyckeln hör till ett konto.
+	// Annars börjar anslutningen på kodskärmen.
+	Account *core.Account
+	Client  *hub.Client
+
+	// Join anropas när en gäst har fått ett konto, och gör sessionen
+	// till en inloggad session.
+	Join func(core.Account) (*hub.Client, error)
+}
+
+// KickMsg skickas utifrån när linjen ska brytas.
+type KickMsg struct{ Reason string }
+
+// screen är en skärm i programmet.
+type screen interface {
+	title() string
+	hints() string // tangenter, visas på fotraden
+	update(msg tea.Msg) (screen, tea.Cmd)
+	view() string // ska rymmas inom env.width × env.bodyHeight()
+}
+
+// env är det skärmarna delar på.
+type env struct {
+	deps          Deps
+	conn          Conn
+	account       core.Account // den inloggade; tomt för en gäst
+	client        *hub.Client
+	width, height int
+}
+
+// bodyHeight är höjden som blir över åt skärmen: allt utom rubrik,
+// linje och fotrad.
+func (e *env) bodyHeight() int { return max(e.height-3, 1) }
+
+// narrow gäller smala terminaler, till exempel en mobil på högkant.
+func (e *env) narrow() bool { return e.width < 60 }
+
+type (
+	navMsg    struct{ to screen }
+	hangUpMsg struct{ farewell string }
+)
+
+// goTo byter skärm.
+func goTo(s screen) tea.Cmd { return func() tea.Msg { return navMsg{s} } }
+
+// hangUp avslutar sessionen. Texten skrivs ut när skärmen har återställts.
+func hangUp(farewell string) tea.Cmd { return func() tea.Msg { return hangUpMsg{farewell} } }
+
+// fail tar hand om ett fel från core. Är kontot avstängt bryts linjen,
+// annars får skärmen visa felet.
+func fail(err error) (text string, cmd tea.Cmd) {
+	if errors.Is(err, core.ErrDisabled) {
+		return "", hangUp("Linjen bröts: kontot är avstängt.")
+	}
+	return err.Error(), nil
+}
+
+type App struct {
+	env      *env
+	screen   screen
+	farewell string
+}
+
+func New(deps Deps, conn Conn) App {
+	e := &env{deps: deps, conn: conn, width: conn.Width, height: conn.Height}
+	if conn.Account == nil {
+		return App{env: e, screen: newGuest(e)}
+	}
+	e.account, e.client = *conn.Account, conn.Client
+	return App{env: e, screen: newMenu(e)}
+}
+
+// Farewell är avskedet som ska skrivas ut när programmet har avslutats.
+func (a App) Farewell() string { return a.farewell }
+
+func (a App) Init() tea.Cmd { return nil }
+
+func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.env.width, a.env.height = msg.Width, msg.Height
+	case KickMsg:
+		a.farewell = msg.Reason
+		return a, tea.Quit
+	case hangUpMsg:
+		a.farewell = msg.farewell
+		return a, tea.Quit
+	case navMsg:
+		a.screen = msg.to
+		return a, nil
+	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			return a, hangUp(goodbye(a.env))
+		}
+	}
+	var cmd tea.Cmd
+	a.screen, cmd = a.screen.update(msg)
+	return a, cmd
+}
+
+func goodbye(e *env) string {
+	if e.client == nil {
+		return "Välkommen åter!"
+	}
+	return "Tack för besöket, " + e.account.Name + ". Välkommen åter!"
+}
+
+const minWidth, minHeight = 24, 8
+
+func (a App) View() tea.View {
+	e := a.env
+	var content string
+	if e.width < minWidth || e.height < minHeight {
+		content = clip("Terminalen är\nför liten.", e.width, e.height)
+	} else {
+		content = a.frame()
+	}
+	v := tea.NewView(content)
+	v.AltScreen = true
+	v.WindowTitle = "Kodbox"
+	return v
+}
+
+// frame ritar rubrik, skärmens innehåll och fotrad så att de fyller
+// fönstret exakt.
+func (a App) frame() string {
+	e := a.env
+	left := styleTitle.Render("KODBOX") + styleDim.Render(" · ") + styleBold.Render(a.screen.title())
+	right := ""
+	if e.client != nil {
+		right = styleAccent.Render(e.account.Name)
+	}
+	gap := e.width - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap < 1 {
+		right, gap = "", 0
+	}
+	header := left + strings.Repeat(" ", gap) + right
+	rule := styleDim.Render(strings.Repeat("─", e.width))
+
+	body := clip(a.screen.view(), e.width, e.bodyHeight())
+	body += strings.Repeat("\n", e.bodyHeight()-lipgloss.Height(body))
+
+	return clip(header, e.width, 1) + "\n" + rule + "\n" + body + "\n" + clip(a.screen.hints(), e.width, 1)
+}
+
+// hint formaterar en tangent och vad den gör, för fotraden.
+func hint(key, what string) string {
+	return styleKey.Render(key) + " " + styleDim.Render(what)
+}
+
+func hintLine(hints ...string) string { return strings.Join(hints, styleDim.Render(" · ")) }
