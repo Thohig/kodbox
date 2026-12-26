@@ -1,0 +1,171 @@
+// Package line kör Kodbox för en uppringd terminal: inloggning med
+// nyckeln, kodskärm för okända nycklar, gränssnittet och avskedet.
+//
+// Paketet vet inte hur terminalen är ansluten. Den kan vara en
+// SSH-session i samma program (kodbox serve) eller komma genom växeln
+// (kodbox gateway + kodbox backend). Därför är det samma kod, samma
+// gränser och samma behörighetskontroll i båda fallen.
+package line
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+	"unicode"
+
+	"golang.org/x/crypto/ssh"
+
+	"kodbox/internal/config"
+	"kodbox/internal/core"
+	"kodbox/internal/hub"
+	"kodbox/internal/limits"
+	"kodbox/internal/ui"
+)
+
+type Window struct{ Width, Height int }
+
+// Terminal är en uppringd terminal vars nyckel redan är kontrollerad
+// av SSH-servern.
+type Terminal interface {
+	io.Reader // det användaren skriver
+	io.Writer // det som ritas på användarens skärm
+
+	Key() ssh.PublicKey
+	ClientKey() string // det gränser räknas per: IP-adressen eller nätet
+	Environ() []string // klientens miljö, med TERM
+	Window() Window    // fönstrets storlek vid start
+	WindowChanges() <-chan Window
+	Context() context.Context // avbryts när klienten försvinner
+	Close() error             // bryter anslutningen direkt
+}
+
+// RestartNotice visas när sessionerna bryts för att programmet stängs.
+const RestartNotice = "Linjen bröts: Kodbox startas om. Välkommen tillbaka om en stund!"
+
+type Server struct {
+	cfg  config.Config
+	core *core.Core
+	hub  *hub.Hub
+	log  *slog.Logger
+
+	guestsTotal *limits.Slots // gäster på kodskärmen totalt
+	guestsPerIP *limits.Slots
+	codeRate    *limits.Rate // kodförsök per IP
+
+	mu       sync.Mutex
+	sessions map[*session]struct{}
+	closing  bool
+}
+
+func New(cfg config.Config, c *core.Core, h *hub.Hub, log *slog.Logger) *Server {
+	l := cfg.Limits
+	return &Server{
+		cfg: cfg, core: c, hub: h, log: log,
+		guestsTotal: limits.NewSlots(l.GuestsTotal),
+		guestsPerIP: limits.NewSlots(l.GuestsPerIP),
+		codeRate:    limits.NewRate(l.CodeAttemptsPerIPPerHour, time.Hour),
+		sessions:    map[*session]struct{}{},
+	}
+}
+
+// Serve kör Kodbox för terminalen tills användaren lägger på eller linjen
+// bryts, och skriver avskedet. Svaret är sant om sessionen avslutades för
+// att programmet stängs (Shutdown). Då har inget avsked skrivits, och den
+// som anropar avgör vad användaren ska få se.
+func (s *Server) Serve(t Terminal) (restarting bool) {
+	key, ip := t.Key(), t.ClientKey()
+	window := t.Window()
+	if window.Width <= 0 || window.Height <= 0 {
+		// En klient utan eget fönster (till exempel ssh -tt med
+		// omdirigerad inmatning) uppger 0x0. Räkna med en vanlig terminal.
+		window = Window{80, 24}
+	}
+	conn := ui.Conn{Key: key, IP: ip, Width: window.Width, Height: window.Height}
+	run := &session{srv: s, term: t, window: window}
+
+	account, err := s.core.Login(key)
+	switch {
+	case err == nil:
+		client, err := s.hub.Join(account, core.Fingerprint(key))
+		if err != nil {
+			say(t, capitalize(err.Error())+".")
+			return false
+		}
+		conn.Account, conn.Client = &account, client
+		run.client = client
+	case errors.Is(err, core.ErrUnknownKey):
+		if !s.guestsPerIP.Acquire(ip) {
+			say(t, "För många oregistrerade anslutningar från din adress.")
+			return false
+		}
+		defer s.guestsPerIP.Release(ip)
+		if !s.guestsTotal.Acquire("alla") {
+			say(t, "Det är fullt i väntrummet. Försök igen om en stund.")
+			return false
+		}
+		run.leaveGuests = sync.OnceFunc(func() { s.guestsTotal.Release("alla") })
+		defer run.leaveGuests()
+		conn.Join = run.join
+	case errors.Is(err, core.ErrDisabled):
+		say(t, "Kontot är avstängt.")
+		return false
+	default:
+		s.log.Error("inloggning", "fel", err)
+		say(t, "Tekniskt fel. Försök igen senare.")
+		return false
+	}
+
+	name := "gäst"
+	if conn.Account != nil {
+		name = conn.Account.Name
+	}
+	s.log.Info("uppkopplad", "konto", name, "ip", ip)
+	farewell := run.run(ui.New(ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate}, conn))
+	s.log.Info("nedkopplad", "konto", name, "ip", ip)
+
+	if run.restarting.Load() {
+		return true
+	}
+	if farewell != "" {
+		say(t, farewell)
+	}
+	say(t, "NO CARRIER")
+	return false
+}
+
+// Shutdown avslutar alla pågående sessioner, även gästernas, och väntar
+// tills de är klara eller tiden är ute. Nya sessioner avslutas direkt.
+func (s *Server) Shutdown(ctx context.Context) {
+	s.mu.Lock()
+	s.closing = true
+	for run := range s.sessions {
+		go run.end("", true)
+	}
+	s.mu.Unlock()
+
+	for {
+		s.mu.Lock()
+		left := len(s.sessions)
+		s.mu.Unlock()
+		if left == 0 || ctx.Err() != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// say skriver en rad på terminalen, utanför gränssnittet.
+func say(t Terminal, text string) { fmt.Fprintln(t, text) }
+
+func capitalize(s string) string {
+	r := []rune(s)
+	if len(r) == 0 {
+		return s
+	}
+	r[0] = unicode.ToUpper(r[0])
+	return string(r)
+}

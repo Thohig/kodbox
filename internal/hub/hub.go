@@ -176,11 +176,6 @@ func (h *Hub) kickWhere(match func(*Client) bool, reason string) {
 	}
 }
 
-// Shutdown bryter alla sessioner, till exempel när servern stängs.
-func (h *Hub) Shutdown(reason string) {
-	h.kickWhere(func(*Client) bool { return true }, reason)
-}
-
 // Metoderna nedan gör hubben till en core.Notifier.
 
 func (h *Hub) MessagePosted(m core.Message)  { h.broadcast(Posted{m}) }

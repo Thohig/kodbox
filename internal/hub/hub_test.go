@@ -134,8 +134,4 @@ func TestKicks(t *testing.T) {
 	if a1.Reason() == "" {
 		t.Fatal("ingen förklaring")
 	}
-	h.Shutdown("stänger")
-	if !kicked(b) {
-		t.Fatal("Shutdown ska bryta alla")
-	}
 }

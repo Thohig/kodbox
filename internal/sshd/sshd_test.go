@@ -18,6 +18,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
+	"kodbox/internal/line"
 	"kodbox/internal/store"
 )
 
@@ -52,7 +53,9 @@ func startBBS(t *testing.T, tweak func(*config.Limits)) *bbs {
 		ChatRate:      limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),
 		ChatMaxLength: cfg.Limits.ChatMaxLength,
 	})
-	srv, err := New(cfg, c, h, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	lines := line.New(cfg, c, h, log)
+	srv, err := New(cfg, log, func(t line.Terminal) { lines.Serve(t) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +65,7 @@ func startBBS(t *testing.T, tweak func(*config.Limits)) *bbs {
 	}
 	go srv.Serve(l)
 	t.Cleanup(func() {
-		srv.ssh.Close()
+		srv.Close()
 		db.Close()
 	})
 

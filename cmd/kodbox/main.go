@@ -18,6 +18,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
+	"kodbox/internal/line"
 	"kodbox/internal/sshd"
 	"kodbox/internal/store"
 )
@@ -137,7 +138,13 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 		ChatRate:      limits.NewRate(l.ChatMessages, l.ChatWindow()),
 		ChatMaxLength: l.ChatMaxLength,
 	})
-	srv, err := sshd.New(cfg, app, h, log)
+	lines := line.New(cfg, app, h, log)
+	srv, err := sshd.New(cfg, log, func(t line.Terminal) {
+		if lines.Serve(t) {
+			fmt.Fprintln(t, line.RestartNotice)
+			fmt.Fprintln(t, "NO CARRIER")
+		}
+	})
 	if err != nil {
 		return err
 	}
@@ -150,7 +157,8 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 		log.Info("stänger")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdownCtx)
+		lines.Shutdown(shutdownCtx)
+		srv.Close()
 	}()
 
 	log.Info("Kodbox lyssnar", "adress", cfg.Listen, "databas", cfg.DBPath())

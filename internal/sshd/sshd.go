@@ -1,69 +1,65 @@
 // Package sshd är SSH-servern. Den släpper in alla nycklar men ger dem
-// bara en sak: Kodbox eget terminalprogram. Det finns inget skal, ingen
-// exec, ingen SFTP och ingen port forwarding.
+// bara en sak: en terminal som lämnas vidare till Kodbox. Det finns inget
+// skal, ingen exec, ingen SFTP och ingen port forwarding.
+//
+// Vad som händer med terminalen bestämmer den som skapar servern:
+// "kodbox serve" kör Kodbox direkt, "kodbox gateway" kopplar terminalen
+// vidare till programmet bakom växeln.
 package sshd
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
-	"sync"
 	"time"
-	"unicode"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/ssh"
 	"charm.land/wish/v2"
-	"charm.land/wish/v2/bubbletea"
+	gossh "golang.org/x/crypto/ssh"
 
 	"kodbox/internal/config"
-	"kodbox/internal/core"
-	"kodbox/internal/hub"
 	"kodbox/internal/limits"
-	"kodbox/internal/ui"
+	"kodbox/internal/line"
 )
 
-type Server struct {
-	cfg  config.Config
-	core *core.Core
-	hub  *hub.Hub
-	ssh  *ssh.Server
-	log  *slog.Logger
+// Handler tar hand om en uppringd terminal tills sessionen är slut.
+type Handler func(line.Terminal)
 
-	connRate    *limits.Rate  // nya anslutningar per IP
-	connTotal   *limits.Slots // samtidiga anslutningar totalt
-	guestsTotal *limits.Slots // gäster på kodskärmen totalt
-	guestsPerIP *limits.Slots
-	codeRate    *limits.Rate // kodförsök per IP
+type Server struct {
+	cfg    config.Config
+	ssh    *ssh.Server
+	log    *slog.Logger
+	handle Handler
+
+	connRate  *limits.Rate  // nya anslutningar per IP
+	connTotal *limits.Slots // samtidiga anslutningar totalt
 }
 
-func New(cfg config.Config, c *core.Core, h *hub.Hub, log *slog.Logger) (*Server, error) {
+func New(cfg config.Config, log *slog.Logger, handle Handler) (*Server, error) {
 	l := cfg.Limits
 	s := &Server{
-		cfg: cfg, core: c, hub: h, log: log,
-		connRate:    limits.NewRate(l.ConnectionsPerIPPerMinute, time.Minute),
-		connTotal:   limits.NewSlots(l.MaxSessions + l.GuestsTotal + 20),
-		guestsTotal: limits.NewSlots(l.GuestsTotal),
-		guestsPerIP: limits.NewSlots(l.GuestsPerIP),
-		codeRate:    limits.NewRate(l.CodeAttemptsPerIPPerHour, time.Hour),
+		cfg: cfg, log: log, handle: handle,
+		connRate:  limits.NewRate(l.ConnectionsPerIPPerMinute, time.Minute),
+		connTotal: limits.NewSlots(l.MaxSessions + l.GuestsTotal + 20),
 	}
 	srv, err := wish.NewServer(
 		wish.WithHostKeyPath(cfg.HostKeyPath()), // skapas om den saknas
 		wish.WithVersion("Kodbox"),
 		wish.WithIdleTimeout(l.IdleTimeout()),
 		// Alla nycklar godkänns här. Vilket konto nyckeln hör till, om
-		// något, avgörs i handle. Lösenord och andra inloggningssätt
+		// något, avgörs av Kodbox. Lösenord och andra inloggningssätt
 		// erbjuds inte alls.
 		wish.WithPublicKeyAuth(func(ssh.Context, ssh.PublicKey) bool { return true }),
 	)
 	if err != nil {
 		return nil, err
 	}
-	srv.Handler = s.handle
+	srv.Handler = s.session
 	srv.HandshakeTimeout = 20 * time.Second
-	// Bara ett interaktivt skal-anrop släpps igenom, och det hamnar i
-	// vårt program. "exec" (ssh kodbox kommando, scp) nekas.
+	// Bara ett interaktivt skal-anrop släpps igenom, och det hamnar hos
+	// Kodbox. "exec" (ssh kodbox kommando, scp) nekas.
 	srv.SessionRequestCallback = func(_ ssh.Session, requestType string) bool {
 		return requestType == "shell"
 	}
@@ -91,18 +87,16 @@ func (s *Server) Serve(l net.Listener) error {
 	return err
 }
 
-// Shutdown bryter alla sessioner med ett meddelande och stänger servern.
-func (s *Server) Shutdown(ctx context.Context) error {
-	s.hub.Shutdown("Linjen bröts: Kodbox startas om. Välkommen tillbaka om en stund!")
-	return s.ssh.Shutdown(ctx)
-}
+// Shutdown slutar ta emot nya anslutningar och väntar på de pågående
+// tills tiden är ute. Close stänger allt direkt.
+func (s *Server) Shutdown(ctx context.Context) error { return s.ssh.Shutdown(ctx) }
+func (s *Server) Close() error                       { return s.ssh.Close() }
 
-// handle körs för varje session och är den enda vägen in.
-func (s *Server) handle(sess ssh.Session) {
-	key := sess.PublicKey()
+// session körs för varje SSH-session och är den enda vägen in.
+func (s *Server) session(sess ssh.Session) {
 	pty, windowChanges, hasPty := sess.Pty()
 	switch {
-	case key == nil:
+	case sess.PublicKey() == nil:
 		refuse(sess, "Kodbox kräver inloggning med SSH-nyckel.")
 		return
 	case len(sess.Command()) > 0:
@@ -112,189 +106,47 @@ func (s *Server) handle(sess ssh.Session) {
 		refuse(sess, "Kodbox behöver en terminal. Anslut utan -T.")
 		return
 	}
-
-	// En klient utan eget fönster (till exempel ssh -tt med omdirigerad
-	// inmatning) uppger storleken 0x0. Räkna då med en vanlig terminal.
-	width, height := pty.Window.Width, pty.Window.Height
-	if width <= 0 || height <= 0 {
-		width, height = 80, 24
-	}
-	ip := clientKey(sess.RemoteAddr())
-	conn := ui.Conn{Key: key, IP: ip, Width: width, Height: height}
-	run := &session{srv: s, sess: sess, width: width, height: height}
-
-	account, err := s.core.Login(key)
-	switch {
-	case err == nil:
-		client, err := s.hub.Join(account, core.Fingerprint(key))
-		if err != nil {
-			refuse(sess, capitalize(err.Error())+".")
-			return
-		}
-		conn.Account, conn.Client = &account, client
-		run.client = client
-	case errors.Is(err, core.ErrUnknownKey):
-		if !s.guestsPerIP.Acquire(ip) {
-			refuse(sess, "För många oregistrerade anslutningar från din adress.")
-			return
-		}
-		defer s.guestsPerIP.Release(ip)
-		if !s.guestsTotal.Acquire("alla") {
-			refuse(sess, "Det är fullt i väntrummet. Försök igen om en stund.")
-			return
-		}
-		run.leaveGuests = sync.OnceFunc(func() { s.guestsTotal.Release("alla") })
-		defer run.leaveGuests()
-		conn.Join = run.join
-	case errors.Is(err, core.ErrDisabled):
-		refuse(sess, "Kontot är avstängt.")
-		return
-	default:
-		s.log.Error("inloggning", "fel", err)
-		refuse(sess, "Tekniskt fel. Försök igen senare.")
-		return
-	}
-
-	name := "gäst"
-	if conn.Account != nil {
-		name = conn.Account.Name
-	}
-	s.log.Info("uppkopplad", "konto", name, "ip", ip)
-	farewell := run.run(ui.New(ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate}, conn), windowChanges)
-	s.log.Info("nedkopplad", "konto", name, "ip", ip)
-
-	if farewell != "" {
-		wish.Println(sess, farewell)
-	}
-	wish.Println(sess, "NO CARRIER")
+	s.handle(&terminal{Session: sess, pty: pty, changes: forwardWindows(sess.Context(), windowChanges)})
 	sess.Exit(0)
 }
 
 func refuse(sess ssh.Session, text string) {
-	wish.Println(sess, text)
+	fmt.Fprintln(sess, text)
 	sess.Exit(1)
 }
 
-func capitalize(s string) string {
-	r := []rune(s)
-	if len(r) == 0 {
-		return s
-	}
-	r[0] = unicode.ToUpper(r[0])
-	return string(r)
+// terminal gör en SSH-session till en line.Terminal.
+type terminal struct {
+	ssh.Session
+	pty     ssh.Pty
+	changes <-chan line.Window
 }
 
-// session kör gränssnittet för en anslutning.
-type session struct {
-	srv     *Server
-	sess    ssh.Session
-	program *tea.Program
-	ctx     context.Context
-	width   int // fönstrets storlek vid start
-	height  int
-
-	mu          sync.Mutex
-	client      *hub.Client // nil så länge anslutningen är en gäst
-	guestTimer  *time.Timer // bryter en gäst som dröjer för länge
-	leaveGuests func()      // lämnar platsen i väntrummet
+func (t *terminal) Key() gossh.PublicKey { return t.Session.PublicKey() }
+func (t *terminal) ClientKey() string    { return clientKey(t.Session.RemoteAddr()) }
+func (t *terminal) Environ() []string    { return append(t.Session.Environ(), "TERM="+t.pty.Term) }
+func (t *terminal) Window() line.Window {
+	return line.Window{Width: t.pty.Window.Width, Height: t.pty.Window.Height}
 }
+func (t *terminal) WindowChanges() <-chan line.Window { return t.changes }
+func (t *terminal) Context() context.Context          { return t.Session.Context() }
 
-// run kör programmet tills användaren lägger på eller linjen bryts, och
-// ger tillbaka avskedet som ska skrivas ut.
-func (r *session) run(app ui.App, windowChanges <-chan ssh.Window) string {
-	ctx, cancel := context.WithCancel(r.sess.Context())
-	defer cancel()
-	r.ctx = ctx
-	opts := append(bubbletea.MakeOptions(r.sess), tea.WithWindowSize(r.width, r.height))
-	r.program = tea.NewProgram(app, opts...)
-
+// forwardWindows gör om SSH-bibliotekets fönsterändringar till våra.
+func forwardWindows(ctx context.Context, in <-chan ssh.Window) <-chan line.Window {
+	out := make(chan line.Window)
 	go func() {
 		for {
 			select {
 			case <-ctx.Done():
-				r.program.Quit()
 				return
-			case w := <-windowChanges:
-				if w.Width <= 0 || w.Height <= 0 {
-					continue
+			case w := <-in:
+				select {
+				case out <- line.Window{Width: w.Width, Height: w.Height}:
+				case <-ctx.Done():
+					return
 				}
-				r.program.Send(tea.WindowSizeMsg{Width: w.Width, Height: w.Height})
 			}
 		}
 	}()
-
-	r.mu.Lock()
-	if r.client != nil {
-		go r.pump(r.client)
-	} else {
-		r.guestTimer = time.AfterFunc(r.srv.cfg.Limits.GuestTimeout(), func() {
-			r.hangUp("Tiden på kodskärmen gick ut.")
-		})
-		defer r.guestTimer.Stop()
-	}
-	r.mu.Unlock()
-
-	final, err := r.program.Run()
-	r.program.Kill() // återställer terminalen om programmet kraschade
-
-	r.mu.Lock()
-	client := r.client
-	r.mu.Unlock()
-	if client != nil {
-		r.srv.hub.Leave(client)
-	}
-	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
-		r.srv.log.Error("gränssnittet avslutades med fel", "fel", err)
-	}
-	if app, ok := final.(ui.App); ok {
-		app.Close()
-		return app.Farewell()
-	}
-	return ""
-}
-
-// join gör en gäst till en inloggad session. Anropas av gränssnittet när
-// kontot har skapats eller nyckeln lagts till.
-func (r *session) join(account core.Account) (*hub.Client, error) {
-	client, err := r.srv.hub.Join(account, core.Fingerprint(r.sess.PublicKey()))
-	if err != nil {
-		return nil, err
-	}
-	r.mu.Lock()
-	r.client = client
-	r.guestTimer.Stop()
-	r.mu.Unlock()
-	r.leaveGuests()
-	r.srv.log.Info("nytt konto eller ny nyckel", "konto", account.Name)
-	go r.pump(client)
-	return client, nil
-}
-
-// pump för över händelser från hubben till programmet. Send kan bli
-// stående om klienten inte tar emot, men då fylls bara den här sessionens
-// kö och hubben kopplar ner den. Ingen annan påverkas.
-func (r *session) pump(client *hub.Client) {
-	for {
-		select {
-		case event := <-client.Events:
-			r.program.Send(event)
-		case <-client.Done():
-			r.hangUp(client.Reason())
-			return
-		case <-r.ctx.Done():
-			return
-		}
-	}
-}
-
-// hangUp ber programmet avsluta snyggt med en förklaring. Svarar inte
-// klienten inom ett par sekunder stängs anslutningen ändå.
-func (r *session) hangUp(reason string) {
-	go r.program.Send(ui.KickMsg{Reason: reason})
-	select {
-	case <-time.After(3 * time.Second):
-		r.program.Kill()
-		r.sess.Close()
-	case <-r.ctx.Done():
-	}
+	return out
 }
