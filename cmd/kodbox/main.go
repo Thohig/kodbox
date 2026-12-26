@@ -151,9 +151,13 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) *line.Server {
 }
 
 // onSignal kör stop vid Ctrl+C eller SIGTERM, med fem sekunder på sig.
-func onSignal(log *slog.Logger, stop func(context.Context)) {
+// Kanalen stängs när stop är klar, så att programmet inte avslutas
+// medan sessionerna fortfarande håller på att stängas.
+func onSignal(log *slog.Logger, stop func(context.Context)) <-chan struct{} {
+	stopped := make(chan struct{})
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
 		cancel()
 		log.Info("stänger")
@@ -161,6 +165,7 @@ func onSignal(log *slog.Logger, stop func(context.Context)) {
 		defer done()
 		stop(stopCtx)
 	}()
+	return stopped
 }
 
 // cmdServe kör allt i ett program. Enklast, men en omstart bryter linjerna.
@@ -176,12 +181,16 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	onSignal(log, func(ctx context.Context) {
+	stopped := onSignal(log, func(ctx context.Context) {
 		lines.Shutdown(ctx)
 		srv.Close()
 	})
 	log.Info("Kodbox lyssnar", "adress", cfg.Listen, "databas", cfg.DBPath())
-	return srv.ListenAndServe()
+	if err := srv.ListenAndServe(); err != nil {
+		return err
+	}
+	<-stopped
+	return nil
 }
 
 // cmdBackend kör Kodbox bakom växeln. Det är det här programmet som
@@ -192,9 +201,13 @@ func cmdBackend(cfg config.Config, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	onSignal(log, backend.Shutdown)
+	stopped := onSignal(log, backend.Shutdown)
 	log.Info("Kodbox väntar bakom växeln", "socket", cfg.SocketPath(), "databas", cfg.DBPath())
-	return backend.Serve()
+	if err := backend.Serve(); err != nil {
+		return err
+	}
+	<-stopped // Serve slutar när socketen stängs; vänta ut sessionerna
+	return nil
 }
 
 // cmdGateway kör växeln: SSH-servern som håller linjerna och kopplar dem

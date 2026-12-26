@@ -1,0 +1,28 @@
+[Unit]
+Description=Kodbox växel: håller SSH-linjerna
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kodbox
+Group=kodbox
+ExecStart=/usr/local/bin/kodbox -config /etc/kodbox/kodbox.toml gateway
+Restart=on-failure
+RestartSec=2
+
+# Värdnyckeln och socketen till kodbox-backend ligger i /var/lib/kodbox.
+StateDirectory=kodbox
+StateDirectoryMode=0700
+
+# Får lyssna på port 22 utan att vara root, och inget annat.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

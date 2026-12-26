@@ -1,0 +1,26 @@
+[Unit]
+Description=Kodbox bakom växeln: konton, chatt och gränssnitt
+After=network-online.target
+
+[Service]
+User=kodbox
+Group=kodbox
+ExecStart=/usr/local/bin/kodbox -config /etc/kodbox/kodbox.toml backend
+Restart=on-failure
+RestartSec=1
+
+# Databasen och socketen som växeln ringer upp ligger i /var/lib/kodbox.
+StateDirectory=kodbox
+StateDirectoryMode=0700
+
+# Behöver inga särskilda rättigheter alls.
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

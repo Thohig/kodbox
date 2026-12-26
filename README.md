@@ -96,7 +96,9 @@ pågående sessioner direkt.
 ```
 kodbox [-config fil] <kommando>
 
-serve                       starta servern
+serve                       starta servern, allt i ett program
+gateway                     starta bara växeln som håller SSH-linjerna
+backend                     starta Kodbox bakom växeln
 sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
 invite                      skapa en inbjudningskod
 migrate                     kör databasmigreringar och visa version
@@ -152,6 +154,13 @@ Vill du se skärmarna i 80x24 och i en smal mobilterminal:
 go test -v -run Tour ./internal/sshd
 ```
 
+Samma tester kan köras med växel och program bakom, som på en server med
+delad drift:
+
+```bash
+KODBOX_TEST_SPLIT=1 go test ./internal/sshd
+```
+
 ## Så hänger koden ihop
 
 ```
@@ -163,7 +172,9 @@ internal/
   hub/             vilka som är inne, utskick till sessionerna
   limits/          spärrar per IP-adress, konto och tid
   sanitize/        rensar styrkoder ur text från användare
-  sshd/            SSH-servern
+  sshd/            SSH-servern: släpper bara in en terminal
+  line/            kör Kodbox för en uppringd terminal
+  relay/           växeln och programmet bakom, för uppdatering utan avbrott
   ui/              gränssnittet, en fil per skärm
 ```
 
@@ -191,8 +202,8 @@ På servern:
 - binären ligger i `/usr/local/bin/kodbox`
 - konfigen i `/etc/kodbox/kodbox.toml`, med `listen = ":22"` och
   `data_dir = "/var/lib/kodbox"`
-- tjänsten är `deploy/kodbox.service`, som kör programmet som användaren
-  `kodbox` och låter det lyssna på port 22 utan att vara root
+- programmet körs som användaren `kodbox` och får lyssna på port 22 utan att
+  vara root
 
 Serverns egen SSH för administration ligger då på en annan port, till exempel
 2222. Flytta den dit och prova att logga in innan du tar port 22 i bruk.
@@ -204,5 +215,56 @@ Kommandon på servern körs som användaren `kodbox`, så att filerna får rätt
 runuser -u kodbox -- kodbox -config /etc/kodbox/kodbox.toml invite
 ```
 
-Uppdatera genom att byta binären och köra `systemctl restart kodbox`. De som
-är inne får veta att Kodbox startas om.
+Det finns två sätt att köra Kodbox som tjänst.
+
+### Enkelt: ett program
+
+`deploy/kodbox.service` kör `kodbox serve`. Uppdatera genom att byta binären
+och köra `systemctl restart kodbox`. Alla som är inne får veta att Kodbox
+startas om och måste ringa upp igen.
+
+### Delat: uppdatera utan att bryta linjerna
+
+Här är Kodbox två tjänster med samma binär och samma konfig:
+
+- `deploy/kodbox-gateway.service` kör `kodbox gateway`, växeln. Den håller
+  SSH-anslutningarna och skickar bara tangenter och skärmtext vidare. Den
+  öppnar aldrig databasen.
+- `deploy/kodbox-backend.service` kör `kodbox backend`, resten av Kodbox.
+
+De möts på en unix-socket (`kodbox.sock` i `data_dir`) som bara användaren
+`kodbox` kommer åt.
+
+Uppdatera så här:
+
+```bash
+install -m 755 kodbox-linux-amd64 /usr/local/bin/kodbox
+systemctl restart kodbox-backend
+```
+
+Använd `install` och inte `cp`: växeln kör fortfarande den gamla binären, och
+`install` byter filen utan att störa den.
+
+De som är inne ser "Ett ögonblick, Kodbox uppdateras ..." och hamnar sedan i
+huvudmenyn i den nya versionen, utan att ringa upp igen. Bra att veta:
+
+- **Det man höll på med försvinner.** En halvskriven chattrad är borta, och
+  man börjar om från huvudmenyn. Läsmärken för "Sedan sist" sparas först.
+- **Det man skriver under bytet kastas**, så att det inte hamnar i fel meny.
+- **Växeln väntar i 60 sekunder** (`restart_wait_seconds`). Är programmet inte
+  tillbaka då läggs linjen på. Den som ringer upp under bytet får vänta på
+  samma sätt.
+- **Kraschar programmet** gäller samma sak: systemd startar det igen och
+  linjerna hålls.
+- **Gränser i minnet börjar om**, till exempel antal chattrader per tidsenhet.
+- **Växeln själv går inte att uppdatera utan avbrott.**
+  `systemctl restart kodbox-gateway` bryter alla linjer. Det behövs bara när
+  något i `internal/sshd` eller `internal/relay` har ändrats, eller
+  inställningarna `listen` och gränserna för anslutningar.
+
+Byt från den enkla tjänsten till den delade:
+
+```bash
+systemctl disable --now kodbox
+systemctl enable --now kodbox-backend kodbox-gateway
+```
