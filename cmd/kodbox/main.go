@@ -8,7 +8,10 @@ import (
 	"os"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"kodbox/internal/config"
+	"kodbox/internal/core"
 	"kodbox/internal/store"
 )
 
@@ -16,6 +19,8 @@ const usage = `Användning: kodbox [-config fil] <kommando>
 
 Kommandon:
   serve                       starta servern
+  sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
+  invite                      skapa en inbjudningskod
   migrate                     kör databasmigreringar och visa version
   backup [fil]                skriv en kopia av databasen
 `
@@ -46,7 +51,12 @@ func run(configPath string, args []string) error {
 	}
 	defer db.Close()
 
+	app := core.New(db, core.Options{})
 	switch args[0] {
+	case "sysop":
+		return cmdSysop(app, args[1:])
+	case "invite":
+		return cmdInvite(app)
 	case "migrate":
 		return cmdMigrate(db)
 	case "backup":
@@ -76,5 +86,34 @@ func cmdBackup(db *sql.DB, args []string) error {
 		return err
 	}
 	fmt.Println("Backup skriven till", dest)
+	return nil
+}
+
+func cmdSysop(app *core.Core, args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("skriv: kodbox sysop <namn> <nyckelfil>, t.ex. kodbox sysop Stefan ~/.ssh/id_ed25519.pub")
+	}
+	data, err := os.ReadFile(args[1])
+	if err != nil {
+		return err
+	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey(data)
+	if err != nil {
+		return fmt.Errorf("%s är ingen publik SSH-nyckel (ange .pub-filen): %w", args[1], err)
+	}
+	a, err := app.CreateSysop(args[0], key)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Sysop-kontot %s är skapat med nyckeln %s.\n", a.Name, core.Fingerprint(key))
+	return nil
+}
+
+func cmdInvite(app *core.Core) error {
+	code, err := app.CreateInviteFromServer()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Inbjudningskod: %s\nGäller en gång, i sju dagar. Den går inte att visa igen.\n", code)
 	return nil
 }
