@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"time"
+	_ "time/tzdata" // tidszonerna följer med i binären, så att servern inte behöver ha dem
 
 	"github.com/BurntSushi/toml"
 )
@@ -15,6 +16,10 @@ type Config struct {
 	Listen  string `toml:"listen"`
 	DataDir string `toml:"data_dir"`
 	Limits  Limits `toml:"limits"`
+
+	// Timezone är tidszonen för alla klockslag som visas och loggas,
+	// oavsett vad serverns egen klocka är inställd på.
+	Timezone string `toml:"timezone"`
 
 	// Bara för delad drift (kodbox gateway + kodbox backend).
 	Socket             string `toml:"socket"`               // tom = kodbox.sock i data_dir
@@ -42,6 +47,7 @@ func Default() Config {
 		Listen:             "127.0.0.1:2222",
 		DataDir:            "data",
 		RestartWaitSeconds: 60,
+		Timezone:           "Europe/Stockholm",
 		Limits: Limits{
 			ConnectionsPerIPPerMinute: 10,
 			MaxSessions:               200,
@@ -95,6 +101,9 @@ func (c Config) validate() error {
 			return fmt.Errorf("limits.%s måste vara större än 0", name)
 		}
 	}
+	if _, err := time.LoadLocation(c.Timezone); err != nil || c.Timezone == "" {
+		return fmt.Errorf("timezone %q är ingen tidszon jag känner till, prova till exempel Europe/Stockholm", c.Timezone)
+	}
 	if c.RestartWaitSeconds <= 0 {
 		return errors.New("restart_wait_seconds måste vara större än 0")
 	}
@@ -106,6 +115,16 @@ func (c Config) validate() error {
 
 func (c Config) DBPath() string      { return filepath.Join(c.DataDir, "kodbox.db") }
 func (c Config) HostKeyPath() string { return filepath.Join(c.DataDir, "host_ed25519") }
+
+// Location är tidszonen som klockslag visas i. Load har redan
+// kontrollerat att den finns.
+func (c Config) Location() *time.Location {
+	loc, err := time.LoadLocation(c.Timezone)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
 
 // SocketPath är där växeln och programmet bakom den möts.
 func (c Config) SocketPath() string {

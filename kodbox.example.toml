@@ -3,6 +3,7 @@
 
 listen   = "127.0.0.1:2222"       # sätt "0.0.0.0:2222" för att nå servern utifrån
 data_dir = "data"                 # här hamnar databasen och värdnyckeln
+timezone = "Europe/Stockholm"     # klockslag visas i den här tidszonen, vad servern än står på
 
 # Delad drift: "kodbox gateway" håller SSH-linjerna och "kodbox backend" är
 # resten. Då kan backend startas om utan att någon tappar linjen.

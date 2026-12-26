@@ -56,6 +56,9 @@ func run(configPath string, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Alla klockslag, i gränssnittet och i loggen, visas i konfigens
+	// tidszon. Databasen lagrar tid utan tidszon, så den påverkas inte.
+	time.Local = cfg.Location()
 	if args[0] == "gateway" {
 		return cmdGateway(cfg) // växeln öppnar aldrig databasen
 	}
