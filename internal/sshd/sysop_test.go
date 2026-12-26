@@ -41,7 +41,7 @@ func TestSysopInvitesSomeone(t *testing.T) {
 	vera.expect("Skapa inbjudningskod")
 	vera.press("i")
 	vera.expect("Inbjudningskod:")
-	vera.expect("(1 oanvända)")
+	vera.expect("(1 oanvänd)")
 	code := codePattern.FindString(vera.text())
 	if code == "" {
 		t.Fatalf("ingen kod på skärmen:\n%s", vera.text())

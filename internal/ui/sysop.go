@@ -69,7 +69,7 @@ func (s *sysop) hints() string {
 		if s.confirm {
 			return hintLine(hint("J", "ja, stäng av"), hint("N", "nej"))
 		}
-		return hintLine(hint("↑↓", "välj"), hint("Enter", "stäng av/öppna"), hint("Esc", "tillbaka"))
+		return hintLine(hint("↑↓", "välj"), hint("Enter", "av/på"), hint("Esc", "tillbaka"))
 	case sysopChannelName, sysopChannelTopic:
 		return hintLine(hint("Enter", "fortsätt"), hint("Esc", "avbryt"))
 	case sysopLog:
@@ -273,7 +273,11 @@ func (s *sysop) view() string {
 	}
 	invites := "Skapa inbjudningskod"
 	if s.openInvites > 0 {
-		invites += styleDim.Render(fmt.Sprintf("  (%d oanvända)", s.openInvites))
+		unused := "oanvända"
+		if s.openInvites == 1 {
+			unused = "oanvänd"
+		}
+		invites += styleDim.Render(fmt.Sprintf("  (%d %s)", s.openInvites, unused))
 	}
 	out := strings.Join([]string{
 		item("I", invites),
@@ -282,7 +286,7 @@ func (s *sysop) view() string {
 		item("G", "Logg"),
 	}, "\n") + "\n"
 	if s.code != "" {
-		out += "\n" + "Inbjudningskod: " + styleKey.Render(s.code) + "\n" +
+		out += "\n" + "Inbjudningskod:\n" + styleKey.Render(s.code) + "\n" +
 			styleDim.Render(wrap("Gäller en gång, i sju dagar. Skriv av den nu, den visas inte igen.", s.env.width)) + "\n"
 	}
 	return out + s.status() + "\n\n" +

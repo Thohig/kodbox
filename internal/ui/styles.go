@@ -5,6 +5,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Bara de sexton grundfärgerna används, så att det ser rätt ut i alla
@@ -55,9 +56,8 @@ func clip(text string, width, height int) string {
 	if len(lines) > height {
 		lines = lines[:height]
 	}
-	style := lipgloss.NewStyle().MaxWidth(width)
 	for i, line := range lines {
-		lines[i] = style.Render(line)
+		lines[i] = ansi.Truncate(line, width, "…")
 	}
 	return strings.Join(lines, "\n")
 }

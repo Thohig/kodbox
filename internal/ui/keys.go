@@ -44,6 +44,9 @@ func (k *keys) hints() string {
 	if k.confirm {
 		return hintLine(hint("J", "ja, ta bort"), hint("N", "nej"))
 	}
+	if k.env.narrow() {
+		return hintLine(hint("N", "ny enhet"), hint("T", "ta bort"), hint("Esc", "bakåt"))
+	}
 	return hintLine(hint("N", "ny enhet"), hint("↑↓", "välj"), hint("T", "ta bort"), hint("Esc", "tillbaka"))
 }
 
@@ -116,7 +119,7 @@ func (k *keys) view() string {
 		if !key.LastUsedAt.IsZero() {
 			used = "senast använd " + clock(key.LastUsedAt)
 		}
-		b.WriteString(line + "\n    " + styleDim.Render(key.Label+" · "+used) + "\n")
+		b.WriteString(line + "\n    " + styleDim.Render(key.Label) + "\n    " + styleDim.Render(used) + "\n")
 	}
 	if k.confirm {
 		warning := "Ta bort nyckeln? Sessioner som är inne med den bryts."
@@ -126,7 +129,7 @@ func (k *keys) view() string {
 		b.WriteString("\n" + styleKey.Render(wrap(warning+" [J/N]", e.width)) + "\n")
 	}
 	if k.code != "" {
-		b.WriteString("\n" + "Nyckelkod: " + styleKey.Render(k.code) + "\n")
+		b.WriteString("\n" + "Nyckelkod:\n" + styleKey.Render(k.code) + "\n")
 		b.WriteString(styleDim.Render(wrap(fmt.Sprintf("Anslut från den nya enheten och skriv koden på kodskärmen. Då läggs enhetens nyckel till på kontot %s. Gäller en gång, i sju dagar.", e.account.Name), e.width)) + "\n")
 	}
 	if k.message != "" {
