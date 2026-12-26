@@ -252,17 +252,17 @@ func TestChatScrollback(t *testing.T) {
 	tm.expectGone("äldre rader")
 }
 
-func TestManyClientsAllGetTheMessages(t *testing.T) {
+func TestHundredClientsAllGetTheMessages(t *testing.T) {
 	b := startBBS(t, func(l *config.Limits) {
 		l.ChatMessages = 1000
-		l.SessionsPerAccount = 50
+		l.SessionsPerAccount = 150
 	})
 	_, åsaKey := b.member("Åsa")
 	bo, _ := b.member("Bo")
 	chans, _ := b.core.Channels(bo.ID)
 
 	var terms []*term
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 100; i++ { // kravet: 100 samtidiga
 		tm := b.dial("x", åsaKey, 80, 24)
 		tm.expect("Lägg på")
 		tm.press("c")
