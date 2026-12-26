@@ -1,0 +1,511 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"kodbox/internal/core"
+	"kodbox/internal/hub"
+)
+
+const (
+	chatPage     = 100 // rader som hämtas åt gången ur historiken
+	chatKeep     = 500 // rader som hålls i minnet när man står längst ner
+	readInterval = 10 * time.Second
+)
+
+// chat är chatten: en kanal i taget, med historik och nya rader i realtid.
+type chat struct {
+	env      *env
+	channels []core.Channel
+	current  int
+	messages []core.Message
+	more     bool          // det finns äldre historik att hämta
+	unread   map[int64]int // nya rader i andra kanaler
+	input    textinput.Model
+	message  string // fel eller besked på statusraden
+	good     bool   // message är ett gott besked, inte ett fel
+
+	// Bläddring: hur många rader upp från botten fönstret står.
+	offset int
+
+	// Val av rad att ta bort (sysop). selected är ett index i messages.
+	selecting bool
+	selected  int
+
+	// Läsmärket sparas inte för varje ny rad utan med jämna mellanrum
+	// och när man lämnar kanalen, så att en livlig chatt inte ger en
+	// databasskrivning per rad och läsare.
+	readDirty bool
+
+	// Färdigbrutna rader, så att de inte bryts om vid varje omritning.
+	lines      []chatLine
+	linesWidth int
+	linesDirty bool
+}
+
+type chatLine struct {
+	text  string
+	index int // vilken rad i messages den hör till, -1 för datumrader
+}
+
+type chatTick struct{ owner *chat }
+
+// newChat öppnar chatten i den första kanalen som har något nytt,
+// annars i den första kanalen.
+func newChat(e *env) *chat {
+	c := &chat{env: e, unread: map[int64]int{}, input: newInput("> ", e.deps.Limits.ChatMaxLength)}
+	news, err := e.deps.Core.SinceLast(e.account.ID, 0)
+	if err != nil {
+		c.message = err.Error()
+	}
+	for _, n := range news {
+		c.unread[n.Channel.ID] = n.Unread
+	}
+	c.loadChannels()
+	start := 0
+	for i, ch := range c.channels {
+		if c.unread[ch.ID] > 0 {
+			start = i
+			break
+		}
+	}
+	c.open(start)
+	return c
+}
+
+func (c *chat) init() tea.Cmd { return c.tick() }
+
+func (c *chat) tick() tea.Cmd {
+	return tea.Tick(readInterval, func(time.Time) tea.Msg { return chatTick{c} })
+}
+
+// close anropas när man lämnar chatten eller lägger på.
+func (c *chat) close() { c.flushRead() }
+
+func (c *chat) channel() core.Channel {
+	if c.current < len(c.channels) {
+		return c.channels[c.current]
+	}
+	return core.Channel{}
+}
+
+// loadChannels hämtar kanallistan och står kvar i samma kanal.
+func (c *chat) loadChannels() {
+	currentID := c.channel().ID
+	channels, err := c.env.deps.Core.Channels(c.env.account.ID)
+	if err != nil {
+		c.message = err.Error()
+		return
+	}
+	c.channels = channels
+	for i, ch := range channels {
+		if ch.ID == currentID {
+			c.current = i
+		}
+	}
+}
+
+// open byter kanal och hämtar dess senaste rader.
+func (c *chat) open(index int) {
+	if len(c.channels) == 0 {
+		return
+	}
+	c.flushRead()
+	c.current = (index + len(c.channels)) % len(c.channels)
+	c.offset, c.selecting, c.message = 0, false, ""
+	messages, err := c.env.deps.Core.History(c.env.account.ID, c.channel().ID, 0, chatPage)
+	if err != nil {
+		c.message = err.Error()
+	}
+	c.messages = messages
+	c.more = len(messages) == chatPage
+	c.linesDirty = true
+	c.markRead()
+}
+
+// loadOlder hämtar en sida äldre historik och lägger den först.
+func (c *chat) loadOlder() {
+	if !c.more || len(c.messages) == 0 {
+		return
+	}
+	older, err := c.env.deps.Core.History(c.env.account.ID, c.channel().ID, c.messages[0].ID, chatPage)
+	if err != nil {
+		c.message = err.Error()
+		return
+	}
+	c.more = len(older) == chatPage
+	c.messages = append(older, c.messages...)
+	c.selected += len(older)
+	c.linesDirty = true
+}
+
+// markRead noterar att allt i kanalen är sett. Det sparas av flushRead.
+func (c *chat) markRead() {
+	delete(c.unread, c.channel().ID)
+	c.readDirty = len(c.messages) > 0
+}
+
+func (c *chat) flushRead() {
+	if !c.readDirty || len(c.messages) == 0 {
+		return
+	}
+	c.readDirty = false
+	last := c.messages[len(c.messages)-1].ID
+	c.env.deps.Core.MarkRead(c.env.account.ID, c.channel().ID, last)
+}
+
+func (c *chat) title() string { return "Chatt #" + c.channel().Name }
+
+func (c *chat) hints() string {
+	if c.selecting {
+		return hintLine(hint("↑↓", "välj rad"), hint("Enter", "ta bort"), hint("Esc", "avbryt"))
+	}
+	hints := []string{hint("Esc", "meny"), hint("Tab", "kanal")}
+	if c.env.narrow() {
+		return hintLine(append(hints, hint("↑↓", "bläddra"))...)
+	}
+	hints = append(hints, hint("PgUp/PgDn", "bläddra"))
+	if c.env.account.IsSysop() {
+		hints = append(hints, hint("/radera", "ta bort rad"))
+	}
+	return hintLine(hints...)
+}
+
+// rows är höjden på meddelandefönstret: allt utom kanalraden,
+// statusraden och inmatningsraden.
+func (c *chat) rows() int { return max(c.env.bodyHeight()-3, 1) }
+
+func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
+	switch msg := msg.(type) {
+	case hub.Posted:
+		c.posted(msg.Message)
+		return c, nil
+	case hub.Deleted:
+		for i := range c.messages {
+			if c.messages[i].ID == msg.ID {
+				c.messages[i] = msg.Message
+				c.linesDirty = true
+			}
+		}
+		return c, nil
+	case hub.ChannelsChanged:
+		c.loadChannels()
+		return c, nil
+	case chatTick:
+		if msg.owner != c {
+			return c, nil // en klocka från ett tidigare besök i chatten
+		}
+		c.flushRead()
+		return c, c.tick()
+	case tea.KeyPressMsg:
+		if c.good {
+			c.message, c.good = "", false
+		}
+		if c.selecting {
+			return c.updateSelecting(msg)
+		}
+		switch msg.String() {
+		case "esc":
+			return c, goTo(newMenu)
+		case "tab":
+			c.open(c.current + 1)
+			return c, nil
+		case "shift+tab":
+			c.open(c.current - 1)
+			return c, nil
+		case "pgup":
+			c.scroll(c.rows() - 1)
+			return c, nil
+		case "pgdown":
+			c.scroll(-(c.rows() - 1))
+			return c, nil
+		case "up":
+			c.scroll(1)
+			return c, nil
+		case "down":
+			c.scroll(-1)
+			return c, nil
+		case "enter":
+			return c.send()
+		}
+	}
+	var cmd tea.Cmd
+	c.input, cmd = c.input.Update(msg)
+	return c, cmd
+}
+
+// posted tar emot en ny rad från hubben, även ens egna.
+func (c *chat) posted(m core.Message) {
+	if m.ChannelID != c.channel().ID {
+		if m.AccountID != c.env.account.ID {
+			c.unread[m.ChannelID]++
+		}
+		return
+	}
+	c.messages = append(c.messages, m)
+	c.linesDirty = true
+	if c.offset > 0 {
+		// Står man uppbläddrad ska texten inte hoppa när det kommer nytt.
+		c.offset += len(c.messageLines(m, c.env.width, false))
+	}
+	if c.offset == 0 && !c.selecting {
+		if extra := len(c.messages) - chatKeep; extra > 0 {
+			c.messages = c.messages[extra:]
+			c.more = true
+		}
+		c.markRead()
+	}
+}
+
+// scroll flyttar fönstret uppåt (positivt) eller nedåt, och hämtar
+// äldre historik när man närmar sig toppen.
+func (c *chat) scroll(delta int) {
+	c.offset += delta
+	c.render()
+	if c.offset > len(c.lines)-c.rows() && c.more {
+		c.loadOlder()
+		c.render()
+	}
+	c.offset = min(max(c.offset, 0), max(len(c.lines)-c.rows(), 0))
+	if c.offset == 0 {
+		c.markRead()
+	}
+}
+
+func (c *chat) send() (screen, tea.Cmd) {
+	text := strings.TrimSpace(c.input.Value())
+	if text == "" {
+		return c, nil
+	}
+	if text == "/radera" {
+		c.input.Reset()
+		return c.startSelecting()
+	}
+	if _, err := c.env.deps.Core.Post(c.env.account.ID, c.channel().ID, text); err != nil {
+		// Texten står kvar så att man kan försöka igen.
+		var cmd tea.Cmd
+		c.message, cmd = fail(err)
+		return c, cmd
+	}
+	// Raden visas när den kommer tillbaka från hubben, som för alla andra.
+	c.input.Reset()
+	c.message, c.offset = "", 0
+	return c, nil
+}
+
+// startSelecting låter en sysop peka ut en rad att ta bort. Menyvalet är
+// bara en genväg; det är core som avgör om borttagningen får göras.
+func (c *chat) startSelecting() (screen, tea.Cmd) {
+	if !c.env.account.IsSysop() {
+		c.message = core.ErrForbidden.Error()
+		return c, nil
+	}
+	if len(c.messages) == 0 {
+		return c, nil
+	}
+	c.selecting, c.selected, c.message = true, len(c.messages)-1, ""
+	c.linesDirty = true
+	return c, nil
+}
+
+func (c *chat) updateSelecting(key tea.KeyPressMsg) (screen, tea.Cmd) {
+	c.linesDirty = true
+	switch key.String() {
+	case "esc":
+		c.selecting, c.offset = false, 0
+	case "up":
+		if c.selected == 0 {
+			c.loadOlder()
+		}
+		c.selected = max(c.selected-1, 0)
+	case "down":
+		c.selected = min(c.selected+1, len(c.messages)-1)
+	case "enter":
+		c.selecting, c.offset = false, 0
+		if err := c.env.deps.Core.DeleteMessage(c.env.account.ID, c.messages[c.selected].ID); err != nil {
+			var cmd tea.Cmd
+			c.message, cmd = fail(err)
+			return c, cmd
+		}
+		c.message, c.good = "Raden är borttagen.", true
+	}
+	return c, nil
+}
+
+// render bryter om raderna när något har ändrats eller bredden är ny.
+func (c *chat) render() {
+	width := c.env.width
+	if !c.linesDirty && width == c.linesWidth {
+		return
+	}
+	c.lines = c.lines[:0]
+	var lastDay string
+	for i, m := range c.messages {
+		if day := dayOf(m.At); day != lastDay {
+			lastDay = day
+			c.lines = append(c.lines, chatLine{styleDim.Render("── " + day + " ──"), -1})
+		}
+		for _, text := range c.messageLines(m, width, c.selecting && i == c.selected) {
+			c.lines = append(c.lines, chatLine{text, i})
+		}
+	}
+	c.linesWidth, c.linesDirty = width, false
+}
+
+// messageLines ger en chattrad som en eller flera skärmrader:
+// "15:04 Namn: text", med fortsättningsrader indragna under namnet.
+func (c *chat) messageLines(m core.Message, width int, selected bool) []string {
+	const indent = 6 // "15:04 "
+	body := m.Body
+	if m.Deleted {
+		body = "[borttagen av sysop]"
+	}
+	wrapped := strings.Split(lipgloss.Wrap(m.Author+": "+body, max(width-indent, 10), ""), "\n")
+
+	nameStyle := nameColor(m.Author)
+	if m.AccountID == c.env.account.ID {
+		nameStyle = styleAccent
+	}
+	lines := make([]string, len(wrapped))
+	for i, text := range wrapped {
+		text = strings.TrimRight(text, " ")
+		prefix := strings.Repeat(" ", indent)
+		switch {
+		case selected:
+			if i == 0 {
+				prefix = m.At.Format("15:04") + " "
+			}
+			lines[i] = lipgloss.NewStyle().Reverse(true).Render(prefix + text)
+			continue
+		case i == 0:
+			prefix = styleDim.Render(m.At.Format("15:04")) + " "
+			rest := strings.TrimPrefix(text, m.Author+":")
+			if m.Deleted {
+				rest = styleDim.Render(rest)
+			}
+			text = nameStyle.Render(m.Author) + styleDim.Render(":") + rest
+		case m.Deleted:
+			text = styleDim.Render(text)
+		}
+		lines[i] = prefix + text
+	}
+	return lines
+}
+
+func dayOf(t time.Time) string {
+	now := time.Now()
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return "i dag"
+	}
+	day := fmt.Sprintf("%d %s", t.Day(), months[t.Month()-1])
+	if t.Year() != now.Year() {
+		day += fmt.Sprintf(" %d", t.Year())
+	}
+	return day
+}
+
+var nameColors = []string{"10", "11", "12", "14", "9", "6", "3", "2"}
+
+// nameColor ger varje namn en egen färg, alltid samma.
+func nameColor(name string) lipgloss.Style {
+	sum := 0
+	for _, r := range name {
+		sum += int(r)
+	}
+	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(nameColors[sum%len(nameColors)]))
+}
+
+func (c *chat) view() string {
+	e := c.env
+	c.render()
+	rows := c.rows()
+
+	// Håll den valda raden inom fönstret.
+	if c.selecting {
+		first, last := -1, -1
+		for i, line := range c.lines {
+			if line.index == c.selected {
+				if first < 0 {
+					first = i
+				}
+				last = i
+			}
+		}
+		bottom := len(c.lines) - c.offset // första raden under fönstret
+		if last >= bottom {
+			c.offset = len(c.lines) - last - 1
+		} else if first < bottom-rows {
+			c.offset = len(c.lines) - first - rows
+		}
+	}
+	c.offset = min(max(c.offset, 0), max(len(c.lines)-rows, 0))
+
+	end := len(c.lines) - c.offset
+	start := max(end-rows, 0)
+	window := make([]string, 0, rows)
+	for i := start; i < end; i++ {
+		window = append(window, c.lines[i].text)
+	}
+	// Få rader hamnar längst ner, närmast inmatningsraden.
+	for len(window) < rows {
+		window = append([]string{""}, window...)
+	}
+	if len(c.messages) == 0 && c.message == "" {
+		window[rows-1] = styleDim.Render("Här är det tomt. Skriv något!")
+	}
+
+	status := ""
+	switch {
+	case c.message != "" && c.good:
+		status = styleGood.Render(c.message)
+	case c.message != "":
+		status = styleError.Render(c.message)
+	case c.selecting:
+		status = styleKey.Render("Välj raden som ska tas bort och tryck Enter.")
+	case c.offset > 0:
+		status = styleDim.Render("↑ äldre rader · PgDn för de senaste")
+	}
+
+	c.input.SetWidth(max(e.width-4, 5))
+	input := c.input.View()
+	if c.selecting {
+		input = ""
+	}
+	return c.tabs() + "\n" + strings.Join(window, "\n") + "\n" + status + "\n" + input
+}
+
+// tabs är kanalraden.
+func (c *chat) tabs() string {
+	label := func(ch core.Channel) string {
+		name := "#" + ch.Name
+		switch {
+		case ch.ID == c.channel().ID:
+			return styleTitle.Reverse(true).Render(" " + name + " ")
+		case c.unread[ch.ID] > 0:
+			return styleGood.Render(fmt.Sprintf("%s (%d)", name, c.unread[ch.ID]))
+		}
+		return styleDim.Render(name)
+	}
+	var tabs []string
+	for _, ch := range c.channels {
+		tabs = append(tabs, label(ch))
+	}
+	if lipgloss.Width(strings.Join(tabs, "  ")) > c.env.width {
+		// Alla får inte plats: börja med den aktuella så att den syns.
+		tabs = tabs[:0]
+		for i := range c.channels {
+			tabs = append(tabs, label(c.channels[(c.current+i)%len(c.channels)]))
+		}
+	}
+	line := strings.Join(tabs, "  ")
+	if topic := c.channel().Topic; topic != "" && lipgloss.Width(line)+lipgloss.Width(topic)+3 <= c.env.width {
+		line += styleDim.Render(" · " + topic)
+	}
+	return line
+}

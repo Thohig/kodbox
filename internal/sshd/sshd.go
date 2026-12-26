@@ -235,6 +235,7 @@ func (r *session) run(app ui.App, windowChanges <-chan ssh.Window) string {
 		r.srv.log.Error("gränssnittet avslutades med fel", "fel", err)
 	}
 	if app, ok := final.(ui.App); ok {
+		app.Close()
 		return app.Farewell()
 	}
 	return ""

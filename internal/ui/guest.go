@@ -103,7 +103,7 @@ func (g *guest) enter(account core.Account) (screen, tea.Cmd) {
 		return g, hangUp("Kontot är klart, men " + err.Error() + ". Ring upp igen.")
 	}
 	g.env.account, g.env.client = account, client
-	return g, goTo(newMenu(g.env))
+	return g, goTo(newMenu)
 }
 
 func (g *guest) view() string {

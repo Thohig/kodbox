@@ -22,7 +22,8 @@ type menuItem struct {
 
 func menuItems() []menuItem {
 	return []menuItem{
-		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho(e)) }},
+		{key: "c", label: "Chatt", open: func(e *env) tea.Cmd { return goTo(newChat) }},
+		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho) }},
 		{key: "l", label: "Lägg på", open: func(e *env) tea.Cmd { return hangUp(goodbye(e)) }},
 	}
 }

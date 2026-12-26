@@ -50,7 +50,8 @@ type Conn struct {
 // KickMsg skickas utifrån när linjen ska brytas.
 type KickMsg struct{ Reason string }
 
-// screen är en skärm i programmet.
+// screen är en skärm i programmet. En skärm kan dessutom ha init() tea.Cmd,
+// som körs när den öppnas, och close(), som körs när den lämnas.
 type screen interface {
 	title() string
 	hints() string // tangenter, visas på fotraden
@@ -75,12 +76,17 @@ func (e *env) bodyHeight() int { return max(e.height-3, 1) }
 func (e *env) narrow() bool { return e.width < 60 }
 
 type (
-	navMsg    struct{ to screen }
+	navMsg    struct{ open func(*env) screen }
 	hangUpMsg struct{ farewell string }
 )
 
-// goTo byter skärm.
-func goTo(s screen) tea.Cmd { return func() tea.Msg { return navMsg{s} } }
+// goTo byter skärm. Den nya skärmen skapas först när den gamla har
+// stängts, så att den ser det den gamla sparade (till exempel läsmärken).
+func goTo[S screen](open func(*env) S) tea.Cmd {
+	return func() tea.Msg {
+		return navMsg{func(e *env) screen { return open(e) }}
+	}
+}
 
 // hangUp avslutar sessionen. Texten skrivs ut när skärmen har återställts.
 func hangUp(farewell string) tea.Cmd { return func() tea.Msg { return hangUpMsg{farewell} } }
@@ -112,6 +118,14 @@ func New(deps Deps, conn Conn) App {
 // Farewell är avskedet som ska skrivas ut när programmet har avslutats.
 func (a App) Farewell() string { return a.farewell }
 
+// Close låter skärmen spara det som ska sparas. Anropas när man byter
+// skärm och när sessionen tar slut, hur den än tar slut.
+func (a App) Close() {
+	if s, ok := a.screen.(interface{ close() }); ok {
+		s.close()
+	}
+}
+
 func (a App) Init() tea.Cmd { return nil }
 
 func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -125,7 +139,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.farewell = msg.farewell
 		return a, tea.Quit
 	case navMsg:
-		a.screen = msg.to
+		a.Close()
+		a.screen = msg.open(a.env)
+		if s, ok := a.screen.(interface{ init() tea.Cmd }); ok {
+			return a, s.init()
+		}
 		return a, nil
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {

@@ -29,7 +29,7 @@ var (
 )
 
 // queueSize är hur många händelser en session får ligga efter.
-const queueSize = 64
+const queueSize = 256
 
 // Client är en inloggad session.
 type Client struct {

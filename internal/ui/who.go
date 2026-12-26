@@ -31,7 +31,7 @@ func (w *who) update(msg tea.Msg) (screen, tea.Cmd) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "esc", "q", "enter":
-			return w, goTo(newMenu(w.env))
+			return w, goTo(newMenu)
 		}
 	}
 	return w, nil

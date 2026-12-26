@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -126,8 +127,16 @@ type term struct {
 	t       *testing.T
 	session *gossh.Session
 	stdin   io.Writer
-	emu     *cvt.SafeEmulator
+	mu      sync.Mutex // skyddar emu
+	emu     *cvt.Emulator
 	closed  chan struct{}
+}
+
+// Write tar emot det servern ritar.
+func (tm *term) Write(p []byte) (int, error) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.emu.Write(p)
 }
 
 // dial ringer upp med en terminal i given storlek.
@@ -137,7 +146,7 @@ func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	tm := &term{t: b.t, session: session, emu: cvt.NewSafeEmulator(cols, rows), closed: make(chan struct{})}
+	tm := &term{t: b.t, session: session, emu: cvt.NewEmulator(cols, rows), closed: make(chan struct{})}
 	tm.stdin, _ = session.StdinPipe()
 	stdout, _ := session.StdoutPipe()
 	if err := session.RequestPty("xterm-256color", rows, cols, gossh.TerminalModes{}); err != nil {
@@ -147,7 +156,7 @@ func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
 		b.t.Fatal(err)
 	}
 	go func() {
-		io.Copy(tm.emu, stdout)
+		io.Copy(tm, stdout)
 		close(tm.closed)
 	}()
 	go io.Copy(tm.stdin, tm.emu) // terminalens svar på programmets frågor
@@ -156,7 +165,17 @@ func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
 }
 
 // text är det som står på skärmen just nu.
-func (tm *term) text() string { return tm.emu.String() }
+func (tm *term) text() string {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.emu.String()
+}
+
+func (tm *term) altScreen() bool {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.emu.IsAltScreen()
+}
 
 // expect väntar tills texten står på skärmen.
 func (tm *term) expect(want string) {
