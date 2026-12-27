@@ -55,6 +55,8 @@ type chat struct {
 	// session. draftSent är det senaste vi själva har visat för de andra,
 	// och draftTimer säger att en uppdatering redan är på väg.
 	drafts     map[int64]draft
+	audience   []int64 // vilka som får se kanalen, nil = alla
+	moderator  bool    // får ta bort rader i kanalen
 	draftSent  string
 	draftTimer bool
 
@@ -182,8 +184,35 @@ func (c *chat) open(index int) {
 	}
 	c.messages = messages
 	c.more = len(messages) == chatPage
+	c.loadAccess()
 	c.linesDirty = true
 	c.markRead()
+}
+
+// loadAccess tar reda på vilka som får se kanalen och om man själv får
+// ta bort rader i den. Går det inte att få svar får ingen se utkasten.
+func (c *chat) loadAccess() {
+	core := c.env.deps.Core
+	audience, err := core.ChannelAudience(c.env.account.ID, c.channel().ID)
+	if err != nil {
+		audience = []int64{}
+	}
+	c.audience = audience
+	c.moderator = core.CanModerate(c.env.account.ID, c.channel().ID)
+}
+
+// channelsChanged läser om kanallistan. Har kanalen man står i
+// försvunnit, till exempel för att man inte längre är med i projektet,
+// hamnar man i den första kanalen.
+func (c *chat) channelsChanged() {
+	before := c.channel().ID
+	c.loadChannels()
+	if c.channel().ID != before {
+		c.current = 0
+		c.open(0)
+		return
+	}
+	c.loadAccess()
 }
 
 // loadOlder hämtar en sida äldre historik och lägger den först.
@@ -233,7 +262,7 @@ func (c *chat) hints() string {
 	} else {
 		hints = append(hints, hint("Ctrl+T", "dölj skrivande"))
 	}
-	if c.env.account.IsSysop() {
+	if c.moderator {
 		hints = append(hints, hint("/radera", "rad"))
 	}
 	return hintLine(hints...)
@@ -256,8 +285,8 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 			}
 		}
 		return c, nil
-	case hub.ChannelsChanged:
-		c.loadChannels()
+	case hub.ChannelsChanged, hub.AccountChanged:
+		c.channelsChanged()
 		return c, nil
 	case hub.Drafting:
 		if msg.Text == "" {
@@ -347,7 +376,7 @@ func (c *chat) shareDraft(text string) {
 		return
 	}
 	c.draftSent = text
-	c.env.deps.Hub.Draft(c.env.client, c.channel().ID, text)
+	c.env.deps.Hub.Draft(c.env.client, c.channel().ID, text, c.audience)
 }
 
 // toggleTyping väljer om andra ska få se vad man skriver medan man
@@ -503,10 +532,10 @@ func (c *chat) send() (screen, tea.Cmd) {
 	return c, nil
 }
 
-// startSelecting låter en sysop peka ut en rad att ta bort. Menyvalet är
-// bara en genväg; det är core som avgör om borttagningen får göras.
+// startSelecting låter den som får ta bort rader peka ut en. Kontrollen
+// här är bara en genväg; det är core som avgör om borttagningen får göras.
 func (c *chat) startSelecting() (screen, tea.Cmd) {
-	if !c.env.account.IsSysop() {
+	if !c.moderator {
 		c.message = core.ErrForbidden.Error()
 		return c, nil
 	}

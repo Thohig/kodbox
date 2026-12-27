@@ -53,10 +53,15 @@ var (
 
 // Notifier får veta när något hänt som pågående sessioner ska märka.
 // Hubben implementerar det. Anropen får inte blockera.
+//
+// audience är kontona som ska få veta. nil betyder alla som är inne; en
+// tom lista betyder ingen.
 type Notifier interface {
-	MessagePosted(Message)
-	MessageDeleted(Message)
-	ChannelsChanged()
+	MessagePosted(m Message, audience []int64)
+	MessageDeleted(m Message, audience []int64)
+	ProjectEvent(e ProjectEvent, audience []int64)
+	ChannelsChanged()               // kanaler, projekt eller medlemskap har ändrats
+	AccountChanged(accountID int64) // kontots funktioner har ändrats
 	AccountDisabled(accountID int64)
 	KeyRemoved(fingerprint string)
 }
@@ -65,6 +70,10 @@ type Options struct {
 	Notifier      Notifier     // nil = ingen får veta något
 	ChatRate      *limits.Rate // nil = ingen gräns
 	ChatMaxLength int          // 0 = 500 tecken
+
+	Repos              Repos // nil = inga arkiv skapas (tester)
+	ProjectsPerAccount int   // 0 = 10
+	MembersPerProject  int   // 0 = 20
 }
 
 type Core struct {
@@ -80,16 +89,27 @@ func New(db *sql.DB, opts Options) *Core {
 	if opts.ChatMaxLength == 0 {
 		opts.ChatMaxLength = 500
 	}
+	if opts.Repos == nil {
+		opts.Repos = nopRepos{}
+	}
+	if opts.ProjectsPerAccount == 0 {
+		opts.ProjectsPerAccount = 10
+	}
+	if opts.MembersPerProject == 0 {
+		opts.MembersPerProject = 20
+	}
 	return &Core{db: db, opts: opts, now: time.Now}
 }
 
 type nopNotifier struct{}
 
-func (nopNotifier) MessagePosted(Message)  {}
-func (nopNotifier) MessageDeleted(Message) {}
-func (nopNotifier) ChannelsChanged()       {}
-func (nopNotifier) AccountDisabled(int64)  {}
-func (nopNotifier) KeyRemoved(string)      {}
+func (nopNotifier) MessagePosted(Message, []int64)     {}
+func (nopNotifier) MessageDeleted(Message, []int64)    {}
+func (nopNotifier) ProjectEvent(ProjectEvent, []int64) {}
+func (nopNotifier) ChannelsChanged()                   {}
+func (nopNotifier) AccountChanged(int64)               {}
+func (nopNotifier) AccountDisabled(int64)              {}
+func (nopNotifier) KeyRemoved(string)                  {}
 
 // querier är det som *sql.DB och *sql.Tx har gemensamt.
 type querier interface {

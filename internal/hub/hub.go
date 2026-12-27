@@ -8,6 +8,7 @@ package hub
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -21,7 +22,9 @@ type (
 	Posted          struct{ core.Message }
 	Deleted         struct{ core.Message }
 	PresenceChanged struct{}
-	ChannelsChanged struct{}
+	ChannelsChanged struct{} // kanaler, projekt eller medlemskap har ändrats
+	AccountChanged  struct{} // det egna kontots funktioner har ändrats
+	ProjectActivity struct{ core.ProjectEvent }
 
 	// Drafting är det någon håller på att skriva i en kanal, innan raden
 	// är skickad. Tom Text betyder att utkastet är borta. Utkast sparas
@@ -177,7 +180,10 @@ func (h *Hub) Online() []Presence {
 // skickar får utkast tappas bort: en session som ligger efter får inga,
 // i stället för att kopplas ner. Mottagarna låter därför utkast åldras
 // bort av sig själva.
-func (h *Hub) Draft(from *Client, channelID int64, text string) {
+//
+// audience är kontona som får se kanalen, som i core.Notifier: nil
+// betyder alla.
+func (h *Hub) Draft(from *Client, channelID int64, text string, audience []int64) {
 	text = sanitize.Line(text)
 	if r := []rune(text); len(r) > draftMaxLength {
 		text = string(r[len(r)-draftMaxLength:]) // slutet är det som skrivs nu
@@ -189,7 +195,7 @@ func (h *Hub) Draft(from *Client, channelID int64, text string) {
 	}
 	event := Drafting{Session: from.ID, AccountID: from.AccountID, Name: from.Name, ChannelID: channelID, Text: text}
 	for c := range h.clients {
-		if c == from || len(c.Events) > queueSize-draftRoom {
+		if c == from || len(c.Events) > queueSize-draftRoom || !inAudience(audience, c.AccountID) {
 			continue
 		}
 		select {
@@ -199,9 +205,20 @@ func (h *Hub) Draft(from *Client, channelID int64, text string) {
 	}
 }
 
+func inAudience(audience []int64, accountID int64) bool {
+	return audience == nil || slices.Contains(audience, accountID)
+}
+
 // broadcastLocked lägger händelsen i varje sessions kö utan att vänta.
-func (h *Hub) broadcastLocked(event any) {
+func (h *Hub) broadcastLocked(event any) { h.sendLocked(event, nil) }
+
+// sendLocked är som broadcastLocked men bara till kontona i audience
+// (nil = alla).
+func (h *Hub) sendLocked(event any, audience []int64) {
 	for c := range h.clients {
+		if !inAudience(audience, c.AccountID) {
+			continue
+		}
 		select {
 		case c.Events <- event:
 		default:
@@ -210,10 +227,12 @@ func (h *Hub) broadcastLocked(event any) {
 	}
 }
 
-func (h *Hub) broadcast(event any) {
+func (h *Hub) broadcast(event any) { h.send(event, nil) }
+
+func (h *Hub) send(event any, audience []int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.broadcastLocked(event)
+	h.sendLocked(event, audience)
 }
 
 // kickWhere bryter alla sessioner som matchar.
@@ -229,9 +248,13 @@ func (h *Hub) kickWhere(match func(*Client) bool, reason string) {
 
 // Metoderna nedan gör hubben till en core.Notifier.
 
-func (h *Hub) MessagePosted(m core.Message)  { h.broadcast(Posted{m}) }
-func (h *Hub) MessageDeleted(m core.Message) { h.broadcast(Deleted{m}) }
-func (h *Hub) ChannelsChanged()              { h.broadcast(ChannelsChanged{}) }
+func (h *Hub) MessagePosted(m core.Message, audience []int64)  { h.send(Posted{m}, audience) }
+func (h *Hub) MessageDeleted(m core.Message, audience []int64) { h.send(Deleted{m}, audience) }
+func (h *Hub) ProjectEvent(e core.ProjectEvent, audience []int64) {
+	h.send(ProjectActivity{e}, audience)
+}
+func (h *Hub) ChannelsChanged()               { h.broadcast(ChannelsChanged{}) }
+func (h *Hub) AccountChanged(accountID int64) { h.send(AccountChanged{}, []int64{accountID}) }
 
 func (h *Hub) AccountDisabled(accountID int64) {
 	h.kickWhere(func(c *Client) bool { return c.AccountID == accountID },

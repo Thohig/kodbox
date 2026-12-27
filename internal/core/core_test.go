@@ -17,16 +17,46 @@ import (
 // recorder samlar det som core meddelar hubben.
 type recorder struct {
 	posted, deleted []Message
+	audiences       [][]int64 // för varje rad i posted och deleted, i den ordningen de kom
+	events          []ProjectEvent
+	eventAudiences  [][]int64
 	disabled        []int64
+	changed         []int64
 	removedKeys     []string
 	channelChanges  int
+	repos           map[int64]bool // arkiv som finns
+	repoError       error          // nästa Create eller Delete misslyckas
 }
 
-func (r *recorder) MessagePosted(m Message)  { r.posted = append(r.posted, m) }
-func (r *recorder) MessageDeleted(m Message) { r.deleted = append(r.deleted, m) }
+func (r *recorder) MessagePosted(m Message, to []int64) {
+	r.posted, r.audiences = append(r.posted, m), append(r.audiences, to)
+}
+func (r *recorder) MessageDeleted(m Message, to []int64) {
+	r.deleted, r.audiences = append(r.deleted, m), append(r.audiences, to)
+}
+func (r *recorder) ProjectEvent(e ProjectEvent, to []int64) {
+	r.events, r.eventAudiences = append(r.events, e), append(r.eventAudiences, to)
+}
 func (r *recorder) ChannelsChanged()         { r.channelChanges++ }
+func (r *recorder) AccountChanged(id int64)  { r.changed = append(r.changed, id) }
 func (r *recorder) AccountDisabled(id int64) { r.disabled = append(r.disabled, id) }
 func (r *recorder) KeyRemoved(fp string)     { r.removedKeys = append(r.removedKeys, fp) }
+
+func (r *recorder) Create(id int64) error {
+	if r.repoError != nil {
+		return r.repoError
+	}
+	r.repos[id] = true
+	return nil
+}
+
+func (r *recorder) Delete(id int64) error {
+	if r.repoError != nil {
+		return r.repoError
+	}
+	delete(r.repos, id)
+	return nil
+}
 
 type fixture struct {
 	*Core
@@ -43,8 +73,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	f := &fixture{t: t, rec: &recorder{}, clock: time.Unix(1_800_000_000, 0)}
-	f.Core = New(db, Options{Notifier: f.rec})
+	f := &fixture{t: t, rec: &recorder{repos: map[int64]bool{}}, clock: time.Unix(1_800_000_000, 0)}
+	f.Core = New(db, Options{Notifier: f.rec, Repos: f.rec, ProjectsPerAccount: 3, MembersPerProject: 3})
 	f.Core.now = func() time.Time { return f.clock }
 	f.sysop, err = f.CreateSysop("Stefan", newKey(t))
 	if err != nil {

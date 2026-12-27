@@ -82,7 +82,7 @@ func TestBroadcast(t *testing.T) {
 	drain(a)
 	drain(b)
 
-	h.MessagePosted(core.Message{ID: 7, Body: "hej"})
+	h.MessagePosted(core.Message{ID: 7, Body: "hej"}, nil)
 	for _, c := range []*Client{a, b} {
 		events := drain(c)
 		if p, ok := events[0].(Posted); len(events) != 1 || !ok || p.ID != 7 {
@@ -100,7 +100,7 @@ func TestSlowClientIsDroppedAndOthersAreNotHeldUp(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := 0; i < queueSize*3; i++ {
-			h.MessagePosted(core.Message{ID: int64(i)})
+			h.MessagePosted(core.Message{ID: int64(i)}, nil)
 			drain(fast) // den snabba läser, den långsamma läser aldrig
 		}
 	}()
@@ -155,7 +155,7 @@ func TestDraftsReachOthersButAreNeverWorthAKick(t *testing.T) {
 	drain(åsa)
 	drain(bo)
 
-	h.Draft(åsa, 7, "hej\x1b[31m på\tdig")
+	h.Draft(åsa, 7, "hej\x1b[31m på\tdig", nil)
 	got := drain(bo)
 	want := Drafting{Session: åsa.ID, AccountID: 1, Name: "Åsa", ChannelID: 7, Text: "hej[31m på dig"}
 	if len(got) != 1 || got[0] != want {
@@ -169,7 +169,7 @@ func TestDraftsReachOthersButAreNeverWorthAKick(t *testing.T) {
 	gone, _ := h.Join(core.Account{ID: 3, Name: "Cia"}, "c")
 	h.Leave(gone)
 	drain(bo)
-	h.Draft(gone, 7, "spöke")
+	h.Draft(gone, 7, "spöke", nil)
 	if len(drain(bo)) != 0 {
 		t.Fatal("en session som inte är inne fick skicka utkast")
 	}
@@ -177,7 +177,7 @@ func TestDraftsReachOthersButAreNeverWorthAKick(t *testing.T) {
 	// Hur många utkast som än kommer blir Bo inte nedkopplad, och det
 	// finns plats kvar i kön för riktiga rader.
 	for i := 0; i < queueSize*3; i++ {
-		h.Draft(åsa, 7, "skriver och skriver")
+		h.Draft(åsa, 7, "skriver och skriver", nil)
 	}
 	if kicked(bo) {
 		t.Fatal("utkast kopplade ner en session")
@@ -185,8 +185,44 @@ func TestDraftsReachOthersButAreNeverWorthAKick(t *testing.T) {
 	if free := cap(bo.Events) - len(bo.Events); free < draftRoom-1 {
 		t.Fatalf("utkasten fyllde kön, bara %d platser kvar", free)
 	}
-	h.MessagePosted(core.Message{ID: 1})
+	h.MessagePosted(core.Message{ID: 1}, nil)
 	if kicked(bo) {
 		t.Fatal("en riktig rad efter många utkast kopplade ner sessionen")
+	}
+}
+
+func TestAudienceLimitsWhoHears(t *testing.T) {
+	h := New(10, 5)
+	åsa, _ := h.Join(core.Account{ID: 1, Name: "Åsa"}, "a")
+	bo, _ := h.Join(core.Account{ID: 2, Name: "Bo"}, "b")
+	cia, _ := h.Join(core.Account{ID: 3, Name: "Cia"}, "c")
+	count := func(c *Client) (n int) {
+		for {
+			select {
+			case e := <-c.Events:
+				if _, presence := e.(PresenceChanged); !presence {
+					n++
+				}
+			default:
+				return n
+			}
+		}
+	}
+	for _, c := range []*Client{åsa, bo, cia} {
+		count(c)
+	}
+
+	members := []int64{1, 2}
+	h.MessagePosted(core.Message{ID: 1}, members)
+	h.MessageDeleted(core.Message{ID: 1}, members)
+	h.ProjectEvent(core.ProjectEvent{ID: 1}, members)
+	h.Draft(åsa, 7, "hemligt", members)
+	h.AccountChanged(2)
+	if a, b, c := count(åsa), count(bo), count(cia); a != 3 || b != 5 || c != 0 {
+		t.Fatalf("Åsa fick %d, Bo %d och Cia %d händelser, väntade 3, 5 och 0", a, b, c)
+	}
+	h.MessagePosted(core.Message{ID: 2}, []int64{})
+	if a, b, c := count(åsa), count(bo), count(cia); a+b+c != 0 {
+		t.Fatal("en tom lista ska inte nå någon")
 	}
 }

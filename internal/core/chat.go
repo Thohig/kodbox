@@ -12,9 +12,46 @@ import (
 )
 
 type Channel struct {
-	ID    int64
-	Name  string
-	Topic string
+	ID        int64
+	Name      string
+	Topic     string
+	ProjectID int64 // 0 = en vanlig kanal som alla ser
+}
+
+// visibleChannels är villkoret för kanalerna ett konto ser: de vanliga,
+// och projektens kanaler för projekt kontot är medlem i, om kontot har
+// projekt påslaget. Parametrar: ?1 konto, ?2 om projekt är påslaget.
+const visibleChannels = `(c.project_id IS NULL OR (?2 AND c.project_id IN
+	(SELECT project_id FROM project_members WHERE account_id = ?1)))`
+
+// channel hämtar en kanal som aktören får se, och vilka som ska få veta
+// vad som händer i den (nil = alla). En kanal man inte får se finns inte.
+func (c *Core) channel(q querier, actorID, channelID int64) (Channel, []int64, error) {
+	projects, err := c.enabled(q, actorID, FeatureProjects)
+	if err != nil {
+		return Channel{}, nil, err
+	}
+	var ch Channel
+	err = q.QueryRow(`SELECT c.id, c.name, c.topic, COALESCE(c.project_id, 0) FROM channels c
+		WHERE c.id = ?3 AND `+visibleChannels, actorID, projects, channelID).Scan(&ch.ID, &ch.Name, &ch.Topic, &ch.ProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ch, nil, ErrNotFound
+	}
+	if err != nil || ch.ProjectID == 0 {
+		return ch, nil, err
+	}
+	audience, err := c.projectAudience(q, ch.ProjectID)
+	return ch, audience, err
+}
+
+// ChannelAudience säger vilka konton som får se kanalen: nil för en
+// vanlig kanal, annars projektets medlemmar.
+func (c *Core) ChannelAudience(actorID, channelID int64) ([]int64, error) {
+	if _, err := c.active(c.db, actorID); err != nil {
+		return nil, err
+	}
+	_, audience, err := c.channel(c.db, actorID, channelID)
+	return audience, err
 }
 
 type Message struct {
@@ -27,12 +64,18 @@ type Message struct {
 	Deleted   bool
 }
 
-// Channels listar alla kanaler i namnordning.
+// Channels listar kanalerna aktören ser: de vanliga först, sedan
+// kanalerna för aktörens projekt.
 func (c *Core) Channels(actorID int64) ([]Channel, error) {
 	if _, err := c.active(c.db, actorID); err != nil {
 		return nil, err
 	}
-	rows, err := c.db.Query(`SELECT id, name, topic FROM channels ORDER BY id`)
+	projects, err := c.enabled(c.db, actorID, FeatureProjects)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.db.Query(`SELECT c.id, c.name, c.topic, COALESCE(c.project_id, 0) FROM channels c
+		WHERE `+visibleChannels+` ORDER BY c.project_id IS NOT NULL, c.id`, actorID, projects)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +83,7 @@ func (c *Core) Channels(actorID int64) ([]Channel, error) {
 	var list []Channel
 	for rows.Next() {
 		var ch Channel
-		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Topic); err != nil {
+		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Topic, &ch.ProjectID); err != nil {
 			return nil, err
 		}
 		list = append(list, ch)
@@ -61,7 +104,7 @@ func (c *Core) CreateChannel(actorID int64, name, topic string) (Channel, error)
 			return err
 		}
 		var taken bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channels WHERE name = ?)`, key).Scan(&taken); err != nil {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM channels WHERE name = ?1) OR EXISTS(SELECT 1 FROM projects WHERE name = ?1)`, key).Scan(&taken); err != nil {
 			return err
 		}
 		if taken {
@@ -98,12 +141,9 @@ func (c *Core) Post(actorID, channelID int64, text string) (Message, error) {
 	if c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
 		return Message{}, ErrTooFast
 	}
-	var exists bool
-	if err := c.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM channels WHERE id = ?)`, channelID).Scan(&exists); err != nil {
+	_, audience, err := c.channel(c.db, actorID, channelID)
+	if err != nil {
 		return Message{}, err
-	}
-	if !exists {
-		return Message{}, ErrNotFound
 	}
 	now := c.now()
 	res, err := c.db.Exec(`INSERT INTO messages (channel_id, account_id, body, created_at) VALUES (?, ?, ?, ?)`,
@@ -113,7 +153,7 @@ func (c *Core) Post(actorID, channelID int64, text string) (Message, error) {
 	}
 	id, _ := res.LastInsertId()
 	m := Message{ID: id, ChannelID: channelID, AccountID: actorID, Author: actor.Name, Body: body, At: time.Unix(now.Unix(), 0)}
-	c.opts.Notifier.MessagePosted(m)
+	c.opts.Notifier.MessagePosted(m, audience)
 	return m, nil
 }
 
@@ -145,6 +185,9 @@ func (c *Core) History(actorID, channelID, beforeID int64, limit int) ([]Message
 	if _, err := c.active(c.db, actorID); err != nil {
 		return nil, err
 	}
+	if _, _, err := c.channel(c.db, actorID, channelID); err != nil {
+		return nil, err
+	}
 	if beforeID <= 0 {
 		beforeID = 1<<63 - 1
 	}
@@ -164,32 +207,77 @@ func reverse(list []Message) {
 	}
 }
 
-// DeleteMessage tar bort en chattrad. Bara för sysop. Raden ligger kvar
-// i databasen men texten visas inte längre för någon.
+// CanModerate säger om aktören får ta bort rader i kanalen: sysop i de
+// vanliga kanalerna, projektets ägare i projektets kanal.
+func (c *Core) CanModerate(actorID, channelID int64) bool {
+	return c.moderator(c.db, actorID, channelID) == nil
+}
+
+func (c *Core) moderator(q querier, actorID, channelID int64) error {
+	actor, err := c.active(q, actorID)
+	if err != nil {
+		return err
+	}
+	ch, _, err := c.channel(q, actorID, channelID)
+	if err != nil {
+		return err
+	}
+	if ch.ProjectID == 0 {
+		if !actor.IsSysop() {
+			return ErrForbidden
+		}
+		return nil
+	}
+	_, _, err = c.owner(q, actorID, ch.ProjectID)
+	return err
+}
+
+// DeleteMessage tar bort en chattrad. I de vanliga kanalerna får bara
+// sysop göra det, i ett projekts kanal bara projektets ägare. Raden
+// ligger kvar i databasen men texten visas inte längre för någon.
 func (c *Core) DeleteMessage(actorID, messageID int64) error {
 	var m Message
+	var audience []int64
 	err := c.inTx(func(tx *sql.Tx) error {
-		if _, err := c.sysop(tx, actorID); err != nil {
+		if _, err := c.active(tx, actorID); err != nil {
 			return err
 		}
 		var at int64
 		err := tx.QueryRow(messageQuery+`WHERE m.id = ?`, messageID).
 			Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && m.Deleted) {
+		if errors.Is(err, sql.ErrNoRows) {
+			// Utan en rad att peka på avgör rollen vad svaret blir, så
+			// att en medlem inte kan ta reda på vilka rader som finns.
+			if _, err := c.sysop(tx, actorID); err != nil {
+				return err
+			}
 			return ErrNotFound
 		}
 		if err != nil {
+			return err
+		}
+		if err := c.moderator(tx, actorID, m.ChannelID); err != nil {
+			return err
+		}
+		if m.Deleted {
+			return ErrNotFound
+		}
+		var ch Channel
+		if ch, audience, err = c.channel(tx, actorID, m.ChannelID); err != nil {
 			return err
 		}
 		m.At = time.Unix(at, 0)
 		if _, err := tx.Exec(`UPDATE messages SET deleted_at = ?, deleted_by = ? WHERE id = ?`, c.unix(), actorID, messageID); err != nil {
 			return err
 		}
+		if ch.ProjectID != 0 {
+			return nil // sysops logg ska inte berätta vad som händer i ett projekt
+		}
 		return c.audit(tx, &actorID, "message.delete", "#"+strconv.FormatInt(messageID, 10), "skriven av "+m.Author)
 	})
 	if err == nil {
 		m.Body, m.Deleted = "", true
-		c.opts.Notifier.MessageDeleted(m)
+		c.opts.Notifier.MessageDeleted(m, audience)
 	}
 	return err
 }
@@ -199,6 +287,9 @@ func (c *Core) DeleteMessage(actorID, messageID int64) error {
 // är inne från flera enheter.
 func (c *Core) MarkRead(actorID, channelID, messageID int64) error {
 	if _, err := c.active(c.db, actorID); err != nil {
+		return err
+	}
+	if _, _, err := c.channel(c.db, actorID, channelID); err != nil {
 		return err
 	}
 	_, err := c.db.Exec(`
@@ -223,14 +314,19 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 	if _, err := c.active(c.db, actorID); err != nil {
 		return nil, err
 	}
+	projects, err := c.enabled(c.db, actorID, FeatureProjects)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := c.db.Query(`
-		SELECT c.id, c.name, c.topic, COALESCE(r.last_read_id, 0), COUNT(m.id)
+		SELECT c.id, c.name, c.topic, COALESCE(c.project_id, 0), COALESCE(r.last_read_id, 0), COUNT(m.id)
 		FROM channels c
-		LEFT JOIN read_markers r ON r.channel_id = c.id AND r.account_id = ?
+		LEFT JOIN read_markers r ON r.channel_id = c.id AND r.account_id = ?1
 		LEFT JOIN messages m ON m.channel_id = c.id
 		     AND m.id > COALESCE(r.last_read_id, 0)
-		     AND m.deleted_at IS NULL AND m.account_id <> ?
-		GROUP BY c.id HAVING COUNT(m.id) > 0 ORDER BY c.id`, actorID, actorID)
+		     AND m.deleted_at IS NULL AND m.account_id <> ?1
+		WHERE `+visibleChannels+`
+		GROUP BY c.id HAVING COUNT(m.id) > 0 ORDER BY c.project_id IS NOT NULL, c.id`, actorID, projects)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +335,7 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 	for rows.Next() {
 		var n News
 		var marker int64
-		if err := rows.Scan(&n.Channel.ID, &n.Channel.Name, &n.Channel.Topic, &marker, &n.Unread); err != nil {
+		if err := rows.Scan(&n.Channel.ID, &n.Channel.Name, &n.Channel.Topic, &n.Channel.ProjectID, &marker, &n.Unread); err != nil {
 			rows.Close()
 			return nil, err
 		}

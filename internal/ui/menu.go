@@ -78,7 +78,7 @@ func (m *menu) items() []menuItem {
 
 func (m *menu) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
-	case hub.Posted, hub.Deleted, hub.PresenceChanged, hub.ChannelsChanged:
+	case hub.Posted, hub.Deleted, hub.PresenceChanged, hub.ChannelsChanged, hub.AccountChanged, hub.ProjectActivity:
 		return m, m.reload()
 	case tea.KeyPressMsg:
 		for _, item := range m.items() {
