@@ -240,14 +240,19 @@ func (m *menu) viewWithChat(greeting, menuText string) (string, bool) {
 	if len(lines) > room {
 		lines = lines[len(lines)-room:] // de senaste står kvar
 	}
+	// Programkörningar visas inte i rutan och räknas därför inte här.
+	unread := 0
+	for _, n := range m.news {
+		unread += n.Unread - n.Runs
+	}
 	title := "Sedan sist i chatten"
 	switch {
-	case e.unread == 0:
+	case unread == 0:
 		title += " · inget nytt"
-	case e.unread == 1:
+	case unread == 1:
 		title += " · 1 oläst"
 	default:
-		title += fmt.Sprintf(" · %d olästa", e.unread)
+		title += fmt.Sprintf(" · %d olästa", unread)
 	}
 	return logo + "\n\n" + greeting + "\n\n" + box(title, lines, e.width) + "\n\n" + other + menuText, true
 }
@@ -289,9 +294,11 @@ func (m *menu) chatLines() []string {
 // Med chat falskt är kanalerna inte med, för då visas de i chattrutan,
 // och det blir inga rader alls om inget annat är nytt.
 func (m *menu) newsLines(chat bool) []string {
-	channels := m.news
-	if !chat {
-		channels = nil
+	var channels []core.News
+	for _, n := range m.news {
+		if n.Unread -= n.Runs; chat && n.Unread > 0 {
+			channels = append(channels, n)
+		}
 	}
 	if len(channels) == 0 && len(m.projects) == 0 && len(m.files) == 0 {
 		if !chat {

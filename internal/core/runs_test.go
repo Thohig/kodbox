@@ -115,7 +115,11 @@ func TestRuns(t *testing.T) {
 	if err != nil || len(history) != 1 || history[0].Detail != m.Detail {
 		t.Fatalf("historiken = %+v, %v", history, err)
 	}
-	if news, _ := f.SinceLast(bo.ID, 3); len(news) != 1 || news[0].Unread != 1 {
+	// Den räknas som oläst i kanalen, men huvudmenyn visar den inte.
+	if recent, err := f.RecentMessages(bo.ID, 8); err != nil || len(recent) != 0 {
+		t.Fatalf("körningen visas i huvudmenyn: %+v, %v", recent, err)
+	}
+	if news, _ := f.SinceLast(bo.ID, 3); len(news) != 1 || news[0].Unread != 1 || news[0].Runs != 1 || len(news[0].Latest) != 0 {
 		t.Fatalf("Sedan sist = %+v", news)
 	}
 

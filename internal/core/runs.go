@@ -190,7 +190,7 @@ func (c *Core) FinishRun(actorID, runID int64, exitCode int, timedOut bool, dura
 		if err != nil {
 			return err
 		}
-		body := fmt.Sprintf("▶ körde %s på %s@%s · %s", r.Command, r.Ref, r.Short(), r.Result())
+		body := fmt.Sprintf(runPrefix+"%s på %s@%s · %s", r.Command, r.Ref, r.Short(), r.Result())
 		detail := runDetail(output)
 		res, err := tx.Exec(`INSERT INTO messages (channel_id, account_id, body, detail, created_at) VALUES (?, ?, ?, ?, ?)`,
 			channelID, actorID, body, detail, now)
@@ -207,6 +207,9 @@ func (c *Core) FinishRun(actorID, runID int64, exitCode int, timedOut bool, dura
 	}
 	return r, err
 }
+
+// runPrefix börjar raden om en körning i projektets kanal.
+const runPrefix = "▶ körde "
 
 // runDetail är slutet av utskriften, så som det visas i kanalen.
 func runDetail(output string) string {

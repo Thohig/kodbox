@@ -112,7 +112,8 @@ pågående sessioner direkt.
 raderna i chatten, från alla kanaler du ser, med en prick framför dem du
 inte har läst och en rad om vilka som skriver just nu. Rutan är bara till
 för att läsa: tryck **C** för att svara, och det är först i chatten som
-raderna räknas som lästa. Under den står servern (operativsystem,
+raderna räknas som lästa. Programkörningar visas inte i rutan, bara i
+projektets kanal och under Provkör. Under den står servern (operativsystem,
 processor, minne och ledigt på disken) och de senast tillagda funktionerna.
 I en smal terminal står chatten som rader under "Sedan sist", och
 uppgifterna om servern finns under **I**. Listan över nyheter

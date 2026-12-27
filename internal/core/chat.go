@@ -306,8 +306,13 @@ func (c *Core) MarkRead(actorID, channelID, messageID int64) error {
 type News struct {
 	Channel Channel
 	Unread  int
-	Latest  []Message // de senaste olästa, äldst först
+	Runs    int       // hur många av de olästa som är programkörningar
+	Latest  []Message // de senaste olästa, äldst först, utan programkörningar
 }
+
+// isRun gäller raderna som FinishRun skriver i ett projekts kanal.
+// Huvudmenyn visar dem inte; de finns i kanalen och under Provkör.
+const isRun = `(c.project_id IS NOT NULL AND m.body LIKE '` + runPrefix + `%')`
 
 // SinceLast ger, för varje kanal med något nytt, antalet rader som
 // andra har skrivit sedan aktören senast läste kanalen, och de senaste
@@ -321,7 +326,8 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 		return nil, err
 	}
 	rows, err := c.db.Query(`
-		SELECT c.id, c.name, c.topic, COALESCE(c.project_id, 0), COALESCE(r.last_read_id, 0), COUNT(m.id)
+		SELECT c.id, c.name, c.topic, COALESCE(c.project_id, 0), COALESCE(r.last_read_id, 0), COUNT(m.id),
+		       SUM(CASE WHEN `+isRun+` THEN 1 ELSE 0 END)
 		FROM channels c
 		LEFT JOIN read_markers r ON r.channel_id = c.id AND r.account_id = ?1
 		LEFT JOIN messages m ON m.channel_id = c.id
@@ -337,7 +343,7 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 	for rows.Next() {
 		var n News
 		var marker int64
-		if err := rows.Scan(&n.Channel.ID, &n.Channel.Name, &n.Channel.Topic, &n.Channel.ProjectID, &marker, &n.Unread); err != nil {
+		if err := rows.Scan(&n.Channel.ID, &n.Channel.Name, &n.Channel.Topic, &n.Channel.ProjectID, &marker, &n.Unread, &n.Runs); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -350,7 +356,8 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 	}
 	for i := range news {
 		rows, err := c.db.Query(messageQuery+`
-			WHERE m.channel_id = ? AND m.id > ? AND m.deleted_at IS NULL AND m.account_id <> ?
+			JOIN channels c ON c.id = m.channel_id
+			WHERE m.channel_id = ? AND m.id > ? AND m.deleted_at IS NULL AND m.account_id <> ? AND NOT `+isRun+`
 			ORDER BY m.id DESC LIMIT ?`, news[i].Channel.ID, markers[i], actorID, latest)
 		if err != nil {
 			return nil, err
@@ -372,7 +379,7 @@ type RecentMessage struct {
 }
 
 // RecentMessages ger de senaste raderna i alla kanaler aktören ser,
-// äldst först. Borttagna rader är inte med.
+// äldst först. Borttagna rader och programkörningar är inte med.
 func (c *Core) RecentMessages(actorID int64, limit int) ([]RecentMessage, error) {
 	if _, err := c.active(c.db, actorID); err != nil {
 		return nil, err
@@ -388,7 +395,7 @@ func (c *Core) RecentMessages(actorID int64, limit int) ([]RecentMessage, error)
 		JOIN accounts a ON a.id = m.account_id
 		JOIN channels c ON c.id = m.channel_id
 		LEFT JOIN read_markers r ON r.channel_id = c.id AND r.account_id = ?1
-		WHERE m.deleted_at IS NULL AND `+visibleChannels+`
+		WHERE m.deleted_at IS NULL AND NOT `+isRun+` AND `+visibleChannels+`
 		ORDER BY m.id DESC LIMIT ?3`, actorID, projects, limit)
 	if err != nil {
 		return nil, err
