@@ -17,6 +17,8 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Räkna i chatten", "Skriv /räkna 1250 * 1,25 i chatten, så ser alla i kanalen svaret. Procent, potenser, parenteser och sqrt fungerar också."},
+	{"2026-12-27", "Python i chatten", "Skriv /python 2**64 i chatten, så körs raden i en tom engångscontainer utan nät och alla i kanalen ser svaret. Kräver att sysop har slagit på Köra kod för dig."},
 	{"2026-12-27", "Tärning och omröstning", "I chatten går det att slå tärning (/tärning 2t6), singla slant (/slant), rösta (/fråga Fika? ja, nej) och visa vad man gör (/jag dansar). Skriv /hjälp i chatten för alla kommandon. Projektkanaler där inget har hänt på ett dygn döljs, och /kanaler visar alla."},
 	{"2026-12-27", "Användarlista i chatten", "Till höger i chatten står vilka som är inne just nu. De som är borta står sist, med orsaken om de har sagt någon. I en smal terminal står namnen på en rad överst."},
 	{"2026-12-27", "Anslagstavla", "Sätt upp lappar som alla ser och kan svara på. Tryck A på huvudmenyn. De senaste lapparna syns också i en ruta där. Efter 90 dagar utan svar flyttas en lapp till de gamla, där den går att söka fram."},

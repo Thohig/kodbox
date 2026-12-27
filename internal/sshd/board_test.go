@@ -2,9 +2,14 @@ package sshd
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"kodbox/internal/config"
+	"kodbox/internal/core"
 )
 
 func TestBoardScreens(t *testing.T) {
@@ -72,7 +77,7 @@ func TestBoardScreens(t *testing.T) {
 }
 
 func TestChatFunScreens(t *testing.T) {
-	b := startBBS(t, nil)
+	b := startBBS(t, func(l *config.Limits) { l.ChatMessages = 1000 })
 	_, boKey := b.member("Bo")
 	_, ciaKey := b.member("Cia")
 	bo, cia := b.dial("x", boKey, 80, 24), b.dial("x", ciaKey, 38, 24)
@@ -84,6 +89,11 @@ func TestChatFunScreens(t *testing.T) {
 	bo.typeLine("/tärning 2t6")
 	cia.expect("[tärning] Bo slår 2t6:")
 	bo.expectGone("/tärning")
+	bo.typeLine("/räkna 1250 * 1,25")
+	cia.expect("[räkna] Bo: 1250 * 1,25 = 1562,5")
+	bo.typeLine("/räkna 1/0")
+	bo.expect("dela med noll")
+	bo.press(strings.Repeat("\x7f", 10))
 	bo.typeLine("/slant")
 	cia.expect("[slant] Bo singlar slant: k")
 	bo.typeLine("/kram Cia")
@@ -162,4 +172,69 @@ func TestQuietProjectChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	tm.expect("#robot")
+}
+
+// waitLong är som expect men har tålamod med det som ska ta tid.
+func (tm *term) waitLong(want string) {
+	tm.t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if strings.Contains(tm.text(), want) {
+			return
+		}
+	}
+	tm.expect(want)
+}
+
+func TestPythonInChat(t *testing.T) {
+	b, dir := boxBBS(t, 1)
+	bo, boKey := b.member("Bo")
+	_, ciaKey := b.member("Cia")
+	b.core.SetFeature(b.sysop.ID, bo.ID, core.FeatureRun, true)
+	tm, cia := b.dial("x", boKey, 80, 24), b.dial("x", ciaKey, 38, 24)
+	for _, x := range []*term{tm, cia} {
+		x.expect("Lägg på")
+		x.press("c")
+		x.expect("Här är det tomt")
+	}
+	tm.typeLine("/python sum(range(1, 101))")
+	cia.expect("[python] Bo: sum(range(1, 101))")
+	cia.expect("5050")
+	tm.expectGone("Python kör")
+	tm.typeLine("/python x = 'å\"$HOME'; print(x); len(x)")
+	tm.expect("[python] Bo: x = ")
+	tm.expect("  7 ")
+	tm.typeLine("/python 1/0")
+	tm.expect("  ZeroDivisionError: division by zero")
+	tm.never("Traceback")
+	tm.typeLine("/python print(")
+	tm.expect("SyntaxError:")
+	tm.typeLine("/python import os; os.listdir('.')")
+	tm.expect("['kod.py']")
+	tm.show("Python i chatten")
+
+	// En oändlig loop som skriver hela tiden avbryts, och bara slutet visas.
+	// Under tiden går det inte att starta en till.
+	tm.typeLine("/python while True: print('x' * 500)")
+	tm.expect("Python kör")
+	tm.typeLine("/python 1") // direkt efter, innan containern finns
+	tm.expect("Vänta tills den är klar")
+	tm.waitLong("Avbruten efter 10 sekunder")
+	history, _ := b.core.History(bo.ID, 1, 0, 1)
+	if rows := strings.Count(history[0].Detail, "\n"); rows > 14 || len(history[0].Detail) > 3000 {
+		t.Errorf("för lång utskrift i chatten: %d rader, %d byte", rows, len(history[0].Detail))
+	}
+
+	// Cia har inte Köra kod. Texten står kvar.
+	cia.typeLine("/python 1+1")
+	cia.expect("> /python 1+1")
+	cia.never("[python] Cia")
+	log, _ := os.ReadFile(filepath.Join(dir, "log"))
+	for _, want := range []string{"--name kodbox-once-p0-a", "--network none", "--read-only", "--timeout 10"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("podman fick inte %s", want)
+		}
+	}
+	if left, _ := os.ReadDir(filepath.Join(dir, "c")); len(left) != 0 {
+		t.Errorf("containrar kvar: %v", left)
+	}
 }

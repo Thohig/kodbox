@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/creack/pty"
@@ -50,7 +51,12 @@ var (
 	ErrStart   = errors.New("containern gick inte att starta")
 )
 
-type Runner struct{ cfg Config }
+type Runner struct {
+	cfg Config
+
+	mu      sync.Mutex
+	evaling map[int64]bool // konton som kör Python från chatten just nu
+}
 
 func New(cfg Config) *Runner { return &Runner{cfg: cfg} }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"kodbox/internal/calc"
 	"kodbox/internal/sanitize"
 )
 
@@ -17,11 +18,13 @@ import (
 type Kind string
 
 const (
-	KindText  Kind = ""
-	KindEmote Kind = "emote" // * Bo dansar
-	KindDice  Kind = "dice"
-	KindCoin  Kind = "coin"
-	KindPoll  Kind = "poll"
+	KindText   Kind = ""
+	KindEmote  Kind = "emote" // * Bo dansar
+	KindDice   Kind = "dice"
+	KindCoin   Kind = "coin"
+	KindPoll   Kind = "poll"
+	KindPython Kind = "python"
+	KindCalc   Kind = "calc"
 )
 
 const (
@@ -41,6 +44,7 @@ var (
 	ErrPollRange  = errors.New("en omröstning har 2–" + strconv.Itoa(pollOptionsMax) + " olika svar på högst " + strconv.Itoa(pollOptionLen) + " tecken")
 	ErrPollOpen   = errors.New("det pågår redan en omröstning här. Den som frågade avslutar den med /klar")
 	ErrPollClosed = errors.New("det pågår ingen omröstning i kanalen")
+	ErrPython     = errors.New("skriv till exempel /python 2**64")
 	ErrPollVote   = errors.New("det svaret finns inte. Skriv till exempel /rösta 1")
 )
 
@@ -107,6 +111,66 @@ func (c *Core) FlipCoin(actorID, channelID int64) (Message, error) {
 		side = "klave"
 	}
 	return c.post(actorID, channelID, KindCoin, "singlar slant: "+side, "", nil)
+}
+
+// Calculate räknar ut ett uttryck och visar det med svaret i kanalen.
+// Servern räknar själv, så det kräver ingen särskild rätt.
+func (c *Core) Calculate(actorID, channelID int64, text string) (Message, error) {
+	text = sanitize.Line(text)
+	if utf8.RuneCountInString(text) > c.opts.ChatMaxLength {
+		return Message{}, ErrTooLong
+	}
+	answer, err := calc.Eval(text)
+	if err != nil {
+		return Message{}, err
+	}
+	return c.post(actorID, channelID, KindCalc, text+" "+answer, "", nil)
+}
+
+// StartPython kontrollerar att aktören får köra en rad Python och visa
+// svaret i kanalen, och ger koden så som den ska köras och visas.
+func (c *Core) StartPython(actorID, channelID int64, code string) (string, error) {
+	code = sanitize.Line(code)
+	if err := c.pythonAccess(actorID, channelID); err != nil {
+		return "", err
+	}
+	if code == "" {
+		return "", ErrPython
+	}
+	if utf8.RuneCountInString(code) > c.opts.ChatMaxLength {
+		return "", ErrTooLong
+	}
+	if c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
+		return "", ErrTooFast
+	}
+	return code, nil
+}
+
+func (c *Core) pythonAccess(actorID, channelID int64) error {
+	if _, err := c.allowed(c.db, actorID, FeatureRun); err != nil {
+		return err
+	}
+	if !c.opts.Containers {
+		return ErrRunOff
+	}
+	_, _, err := c.channel(c.db, actorID, channelID)
+	return err
+}
+
+// FinishPython visar koden och svaret i kanalen. Rätten kontrolleras
+// igen, eftersom den kan ha ändrats medan koden kördes.
+func (c *Core) FinishPython(actorID, channelID int64, code, output string, timedOut bool, limit time.Duration) (Message, error) {
+	if err := c.pythonAccess(actorID, channelID); err != nil {
+		return Message{}, err
+	}
+	detail := runDetail(sanitize.Code(output))
+	switch {
+	case timedOut:
+		detail = strings.TrimPrefix(detail+fmt.Sprintf("\nAvbruten efter %d sekunder", int(limit.Seconds())), "\n")
+	case strings.TrimSpace(detail) == "":
+		detail = "(inget svar, använd print)"
+	}
+	return c.post(actorID, channelID, KindPython, code, detail, nil)
 }
 
 // parsePoll delar upp "Vad äter vi? pizza, sushi" i frågan och svaren.

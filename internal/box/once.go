@@ -36,7 +36,7 @@ func onceName(projectID int64) string { return fmt.Sprintf("kodbox-once-p%d", pr
 // Namnet gör att ett projekt bara kan ha en körning i taget, och
 // körningen räknas mot serverns tak för containrar.
 func (r *Runner) Once(ctx context.Context, projectID int64, command string, source func(io.Writer) error) (Result, error) {
-	return r.once(ctx, onceName(projectID), command, source)
+	return r.once(ctx, onceName(projectID), command, OnceTimeout, source)
 }
 
 // ErrBusy betyder att kontot redan provkör ett utkast i projektet.
@@ -47,6 +47,10 @@ var ErrBusy = errors.New("du provkör redan i det här projektet. Vänta tills d
 // hör till kontot, så den stoppas om kontot stängs av. Avbryts ctx tas
 // containern bort direkt.
 func (r *Runner) Draft(ctx context.Context, projectID, accountID int64, command string, source func(io.Writer) error) (Result, error) {
+	return r.draft(ctx, projectID, accountID, command, OnceTimeout, source)
+}
+
+func (r *Runner) draft(ctx context.Context, projectID, accountID int64, command string, limit time.Duration, source func(io.Writer) error) (Result, error) {
 	n := onceName(projectID) + "-a" + strconv.FormatInt(accountID, 10)
 	names, err := r.names(ctx)
 	if err != nil {
@@ -55,10 +59,10 @@ func (r *Runner) Draft(ctx context.Context, projectID, accountID int64, command 
 	if slices.Contains(names, n) {
 		return Result{}, ErrBusy
 	}
-	return r.once(ctx, n, command, source)
+	return r.once(ctx, n, command, limit, source)
 }
 
-func (r *Runner) once(ctx context.Context, n, command string, source func(io.Writer) error) (Result, error) {
+func (r *Runner) once(ctx context.Context, n, command string, limit time.Duration, source func(io.Writer) error) (Result, error) {
 	names, err := r.names(ctx)
 	if err != nil {
 		return Result{}, ErrStart
@@ -71,12 +75,14 @@ func (r *Runner) once(ctx context.Context, n, command string, source func(io.Wri
 	args := r.args("run", "--rm", "--interactive", "--pull", "never",
 		"--name", n, "--label", "kodbox=1", "--hostname", "kodbox",
 		"--network", "none",
+		// Utskriften läses direkt. Den ska inte också fylla serverns logg.
+		"--log-driver", "none",
 		"--read-only",
 		"--cap-drop", "all", "--security-opt", "no-new-privileges",
 		"--memory", memory, "--memory-swap", memory,
 		"--cpus", strconv.FormatFloat(c.CPUs, 'f', 2, 64),
 		"--pids-limit", strconv.Itoa(c.PIDs),
-		"--timeout", strconv.Itoa(int(OnceTimeout.Seconds())),
+		"--timeout", strconv.Itoa(int(limit.Seconds())),
 		"--tmpfs", fmt.Sprintf("/work:rw,exec,nosuid,nodev,size=%dm", c.DiskMB),
 		"--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=64m",
 		"--workdir", "/work", "--env", "HOME=/work",
@@ -85,9 +91,9 @@ func (r *Runner) once(ctx context.Context, n, command string, source func(io.Wri
 		// standard in, så att det inte kan vänta på något.
 		"sh", "-c", `tar -xf - -C /work || exit 125; exec sh -c "$1" </dev/null`, "kodbox", command)
 
-	// Podman avbryter själv efter OnceTimeout. Gränsen här är till för
+	// Podman avbryter själv efter limit. Gränsen här är till för
 	// det fall då Podman inte svarar.
-	ctx, cancel := context.WithTimeout(ctx, OnceTimeout+20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, limit+20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Command, args...)
 	reader, writer := io.Pipe()
@@ -113,7 +119,7 @@ func (r *Runner) once(ctx context.Context, n, command string, source func(io.Wri
 	default:
 		return res, fmt.Errorf("%w: %v", ErrStart, err)
 	}
-	if ctx.Err() != nil || res.Duration >= OnceTimeout {
+	if ctx.Err() != nil || res.Duration >= limit {
 		res.TimedOut = true
 		r.podman(context.Background(), nil, "rm", "--force", "--time", "1", n)
 	}

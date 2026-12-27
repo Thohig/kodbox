@@ -26,7 +26,11 @@ run)
   mkdir -p "$D/c/$name/work"
   case "$*" in *--interactive*)
     cd "$D/c/$name/work" && tar -xf - || exit 125
-    sh -c "$last" </dev/null; code=$?
+    case "$*" in
+    # Som podman: avbryt efter --timeout.
+    *"--timeout 10 "*) perl -e 'alarm 10; exec @ARGV' sh -c "$last" </dev/null; code=$? ;;
+    *) sh -c "$last" </dev/null; code=$? ;;
+    esac
     rm -rf "$D/c/$name"; exit $code ;;
   esac ;;
 exec)
@@ -46,6 +50,7 @@ func boxBBS(t *testing.T, perAccount int) (*bbs, string) {
 		t.Fatal(err)
 	}
 	b := startBBSWith(t, false, func(cfg *config.Config) {
+		cfg.Limits.ChatMessages = 1000
 		cfg.Containers = config.Containers{Enabled: true, Command: script, Image: "testbild", PerAccount: perAccount}
 	})
 	return b, dir

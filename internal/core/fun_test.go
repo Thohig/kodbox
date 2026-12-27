@@ -162,3 +162,44 @@ func TestQuietChannels(t *testing.T) {
 	}
 	check("efter en ny rad", false)
 }
+
+func TestPythonInChat(t *testing.T) {
+	f := newFixture(t)
+	bo, _ := f.member("Bo")
+	channels, _ := f.Channels(bo.ID)
+	ch := channels[0].ID
+	f.opts.Containers = true
+	if _, err := f.StartPython(bo.ID, ch, "1+1"); !errors.Is(err, ErrFeatureOff) {
+		t.Fatalf("utan funktionen: %v", err)
+	}
+	f.SetFeature(f.sysop.ID, bo.ID, FeatureRun, true)
+	if _, err := f.StartPython(bo.ID, ch, "  "); !errors.Is(err, ErrPython) {
+		t.Fatal(err)
+	}
+	if _, err := f.StartPython(bo.ID, 999, "1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("okänd kanal: %v", err)
+	}
+	code, err := f.StartPython(bo.ID, ch, " 1+1\x1b[2J ")
+	if err != nil || strings.Contains(code, "\x1b") {
+		t.Fatalf("%q %v", code, err)
+	}
+	m, err := f.FinishPython(bo.ID, ch, "1+1", "2\x1b[31m", false, 10*time.Second)
+	if err != nil || m.Kind != KindPython || m.Body != "1+1" || strings.Contains(m.Detail, "\x1b") {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if m, _ := f.FinishPython(bo.ID, ch, "x=1", "", false, 10*time.Second); !strings.Contains(m.Detail, "inget svar") {
+		t.Fatalf("%+v", m)
+	}
+	if m, _ := f.FinishPython(bo.ID, ch, "x", "", true, 10*time.Second); m.Detail != "Avbruten efter 10 sekunder" {
+		t.Fatalf("%+v", m)
+	}
+	f.SetFeature(f.sysop.ID, bo.ID, FeatureRun, false)
+	if _, err := f.FinishPython(bo.ID, ch, "1", "1", false, 10*time.Second); !errors.Is(err, ErrFeatureOff) {
+		t.Fatalf("rätten försvann under tiden: %v", err)
+	}
+	f.opts.Containers = false
+	f.SetFeature(f.sysop.ID, bo.ID, FeatureRun, true)
+	if _, err := f.StartPython(bo.ID, ch, "1"); !errors.Is(err, ErrRunOff) {
+		t.Fatalf("avstängt på servern: %v", err)
+	}
+}

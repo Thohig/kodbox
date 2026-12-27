@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	runbox "kodbox/internal/box"
 	"kodbox/internal/core"
 )
 
@@ -22,6 +25,10 @@ func messageLead(m core.Message) (tag, sep string) {
 		return "[tärning] ", " "
 	case core.KindCoin:
 		return "[slant] ", " "
+	case core.KindCalc:
+		return "[räkna] ", ": "
+	case core.KindPython:
+		return "[python] ", ": "
 	case core.KindPoll:
 		return "[omröstning] ", " "
 	}
@@ -60,6 +67,8 @@ func (c *chat) post(text string) error {
 		_, err = k.Emote(me, channel, rest)
 	case "/tärning", "/tarning", "/slå":
 		_, err = k.RollDice(me, channel, rest)
+	case "/räkna", "/rakna", "/=":
+		_, err = k.Calculate(me, channel, rest)
 	case "/slant", "/singla":
 		_, err = k.FlipCoin(me, channel)
 	case "/fråga", "/fraga":
@@ -82,11 +91,64 @@ func (c *chat) post(text string) error {
 	return err
 }
 
+// evalDone kommer när en rad Python från chatten är klar.
+type evalDone struct {
+	owner *chat
+	code  string
+	err   error
+}
+
+// python kör en rad Python i en tom engångscontainer. Svaret visas i
+// kanalen där raden skrevs, även om man har gått därifrån under tiden.
+func (c *chat) python(code string) (tea.Cmd, error) {
+	e, channel := c.env, c.channel().ID
+	code, err := e.deps.Core.StartPython(e.account.ID, channel, code)
+	if err != nil {
+		return nil, err
+	}
+	if e.deps.Boxes == nil {
+		return nil, core.ErrRunOff
+	}
+	k, boxes, me := e.deps.Core, e.deps.Boxes, e.account.ID
+	return func() tea.Msg {
+		res, err := boxes.Eval(context.Background(), me, code)
+		if err == nil {
+			_, err = k.FinishPython(me, channel, code, res.Output, res.TimedOut, runbox.EvalTimeout)
+		}
+		return evalDone{c, code, err}
+	}, nil
+}
+
+const pythonRuns = "Python kör ..."
+
+func (c *chat) pythonDone(msg evalDone) tea.Cmd {
+	if c.message == pythonRuns {
+		c.message, c.good = "", false
+	}
+	if msg.err == nil {
+		return nil
+	}
+	if c.input.Value() == "" { // så att det går att försöka igen
+		c.input.SetValue("/python " + msg.code)
+		c.input.CursorEnd()
+	}
+	if errors.Is(msg.err, runbox.ErrStart) {
+		c.message, c.good = "Det gick inte att starta Python.", false
+		return nil
+	}
+	var cmd tea.Cmd
+	c.message, cmd = fail(msg.err)
+	c.good = false
+	return cmd
+}
+
 // helpLines är kommandona i chatten, exakt rows rader.
 func helpLines(rows, width int) []string {
 	help := [][2]string{
 		{"/tärning 2t6", "slå tärning. Bara /tärning slår en"},
 		{"/slant", "singla slant"},
+		{"/räkna 1250 * 1,25", "räkna ut. Även 25% av 200 och sqrt(2)"},
+		{"/python 2**64", "kör en rad Python, om du får köra kod"},
 		{"/fråga Fika? ja, nej", "starta en omröstning"},
 		{"/rösta 1", "rösta, eller ändra din röst"},
 		{"/klar", "avsluta din omröstning"},

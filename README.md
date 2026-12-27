@@ -91,6 +91,8 @@ Du kan också skapa en kod direkt på servern:
 | `/borta` eller `/borta lunch` | Chatten | Visa dig som borta, med eller utan orsak, tills nästa tangent |
 | `/tärning`, `/tärning 2t6+3` | Chatten | Slå tärning |
 | `/slant` | Chatten | Singla slant |
+| `/räkna 1250 * 1,25` | Chatten | Räkna ut något |
+| `/python 2**64` | Chatten | Kör en rad Python (om *Köra kod* är påslaget för kontot) |
 | `/fråga Mat? pizza, sushi` | Chatten | Starta en omröstning |
 | `/rösta 1`, `/klar` | Chatten | Rösta, och avsluta sin omröstning |
 | `/jag dansar`, `/kram Cia` | Chatten | Visa vad du gör: `* Bo dansar` |
@@ -122,6 +124,21 @@ antalet röster visas, inte vem som röstade på vad. Det kan pågå en omröstn
 i varje kanal, och efter ett dygn går det inte längre att rösta. Utan svar
 efter frågan blir det ja och nej, och `/fråga Pizza eller sushi?` fungerar
 också.
+
+**Räkna i chatten.** `/räkna` fungerar för alla och körs i Kodbox självt.
+Det förstår `+ - * / ^ mod !`, parenteser, procent (`200 + 25%`,
+`25% av 200`), `pi`, `e`, `sqrt`, `abs`, `avrunda`, `ln`, `log` (bas tio) och
+`sin`, `cos` och `tan` i grader. Komma och punkt är båda decimaltecken. Svaret
+står efter `=` när det är exakt och efter `≈` när det är avrundat.
+
+**Python i chatten.** `/python sum(range(101))` kör raden i en tom
+engångscontainer och visar koden och svaret i kanalen. Är det sista ett
+uttryck skrivs värdet ut, annars används `print`. Flera satser skiljs åt med
+semikolon: `/python import datetime; datetime.date.today()`. Containern har
+inget nät och ingen kod från något projekt, och försvinner efteråt, så inget
+finns kvar till nästa rad. Den avbryts efter tio sekunder. Av en lång
+utskrift visas de tolv sista raderna. Var och en kan köra en i taget, och
+containern räknas mot serverns gräns.
 
 **Tysta projektkanaler** döljs i kanalraden när ingen har skrivit och inget
 har körts där på ett dygn. De kommer tillbaka så fort något händer, och en

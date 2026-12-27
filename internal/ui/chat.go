@@ -317,6 +317,11 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	case hub.Deleted:
 		c.replace(msg.Message)
 		return c, nil
+	case evalDone:
+		if msg.owner != c {
+			return c, nil
+		}
+		return c, c.pythonDone(msg)
 	case hub.Changed:
 		c.replace(msg.Message)
 		return c, nil
@@ -586,6 +591,17 @@ func (c *chat) send() (screen, tea.Cmd) {
 		c.env.deps.Hub.SetAway(c.env.client, reason)
 		c.message, c.good = "Borta. En tangent tar dig tillbaka.", true
 		return c, nil
+	}
+	if command, code, _ := strings.Cut(text, " "); strings.EqualFold(command, "/python") {
+		cmd, err := c.python(code)
+		if err != nil {
+			c.message, cmd = fail(err)
+			return c, cmd
+		}
+		c.input.Reset()
+		c.shareDraft("")
+		c.message, c.good, c.offset = pythonRuns, true, 0
+		return c, cmd
 	}
 	if err := c.post(text); err != nil {
 		// Texten står kvar så att man kan försöka igen.

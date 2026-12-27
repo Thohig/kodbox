@@ -155,7 +155,8 @@ func (c *Core) post(actorID, channelID int64, kind Kind, text, detail string, ex
 	if utf8.RuneCountInString(body) > c.opts.ChatMaxLength {
 		return Message{}, ErrTooLong
 	}
-	if c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
+	// Python har redan räknats, när koden startade.
+	if kind != KindPython && c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
 		return Message{}, ErrTooFast
 	}
 	_, audience, err := c.channel(c.db, actorID, channelID)
