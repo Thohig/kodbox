@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
@@ -627,6 +628,17 @@ func (c *chat) messageLines(m core.Message, width int, selected bool) []string {
 			text = styleDim.Render(text)
 		}
 		lines[i] = prefix + text
+	}
+	// Rader under chattraden, till exempel en körnings utskrift.
+	if m.Detail != "" {
+		for _, text := range strings.Split(strings.ReplaceAll(m.Detail, "\t", "    "), "\n") {
+			text = strings.Repeat(" ", indent) + ansi.Truncate(text, max(width-indent, 10), "…")
+			if selected {
+				lines = append(lines, lipgloss.NewStyle().Reverse(true).Render(text))
+			} else {
+				lines = append(lines, styleDim.Render(text))
+			}
+		}
 	}
 	return lines
 }

@@ -17,12 +17,18 @@ const fakePodman = `#!/bin/sh
 D="%s"
 echo "$@" >> "$D/log"
 name=""
-for a in "$@"; do case "$a" in kodbox-p*) name="$a";; esac; done
+for a in "$@"; do last="$a"; case "$a" in kodbox-p*|kodbox-once-p*) name="$a";; esac; done
 case "$1" in
 container) test -d "$D/c/$name" ;;
 ps) ls "$D/c" ;;
 rm) rm -rf "$D/c/$name" ;;
-run) mkdir -p "$D/c/$name/work" ;;
+run)
+  mkdir -p "$D/c/$name/work"
+  case "$*" in *--interactive*)
+    cd "$D/c/$name/work" && tar -xf - || exit 125
+    sh -c "$last" </dev/null; code=$?
+    rm -rf "$D/c/$name"; exit $code ;;
+  esac ;;
 exec)
   cd "$D/c/$name/work" || exit 125
   case "$*" in

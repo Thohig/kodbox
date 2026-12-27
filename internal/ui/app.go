@@ -184,6 +184,8 @@ func resume(e *env, saved []byte) screen {
 		return newMail(e)
 	case "github":
 		return newGitHub(e, pos.Project)
+	case "runs":
+		return newRuns(e, pos.Project)
 	case "history":
 		return resumeHistory(e, pos)
 	case "keys":

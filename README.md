@@ -285,6 +285,25 @@ sysop slår på **Köra kod** för kontot (S, K, välj konto, F).
 - **Avstängt konto:** sessionen bryts direkt, även i containern. Själva
   containern ligger kvar tills tiden är slut.
 
+### Provkör
+
+P i ett projekt öppnar kör-knappen. K kör projektets kommando, till
+exempel `go test ./...`, på huvudgrenens senaste commit i en ny
+container som tas bort efteråt. Resultatet läggs som en rad i
+projektets kanal, med slutet av utskriften, så att alla medlemmar ser
+det. Hela utskriften (de sista 64 kB) finns under Provkör.
+
+- **Kommandot** sätts av projektets ägare med C, och lagras i Kodbox,
+  inte i arkivet. Den som bara har skrivrätt kan alltså inte ändra vad
+  knappen gör för de andra.
+- **Vem får köra:** den som har funktionen Köra kod och skrivrätt i
+  projektet. Med läsrätt ser man körningarna.
+- **Gränser:** samma isolering som ovan, högst en minut, en körning i
+  taget per projekt, och körningen räknas mot serverns tak för
+  containrar.
+- **Inget körs av sig självt.** En push eller ett sparande i editorn
+  startar ingen körning.
+
 ### Sätta upp det på servern
 
 Containrarna körs av en egen användare, `kodbox-run`, och Kodbox når

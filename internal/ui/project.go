@@ -10,6 +10,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"kodbox/internal/core"
 	"kodbox/internal/door"
@@ -177,6 +178,10 @@ func (p *project) update(msg tea.Msg) (screen, tea.Cmd) {
 		p.mode = projectMembers
 	case "r":
 		return p, p.run()
+	case "p":
+		if p.canRun() {
+			return p, goTo(func(e *env) *runs { return newRuns(e, id) })
+		}
 	case "x":
 		if p.boxUp && p.canRun() {
 			e, id := p.env, p.id
@@ -395,6 +400,11 @@ func (p *project) view() string {
 	}
 	if p.canRun() {
 		items = append(items, item("R", "Kör koden i en container"))
+		label := "Provkör"
+		if p.p.RunCommand != "" {
+			label += styleDim.Render("  " + ansi.Truncate(p.p.RunCommand, max(e.width-16, 8), "…"))
+		}
+		items = append(items, item("P", label))
 		if p.boxUp {
 			items = append(items, item("X", "Stoppa containern"))
 		}

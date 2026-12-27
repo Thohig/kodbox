@@ -60,6 +60,7 @@ type Message struct {
 	AccountID int64
 	Author    string
 	Body      string // tomt när raden är borttagen
+	Detail    string // rader som visas under raden, till exempel en körnings utskrift
 	At        time.Time
 	Deleted   bool
 }
@@ -160,7 +161,8 @@ func (c *Core) Post(actorID, channelID int64, text string) (Message, error) {
 const messageQuery = `
 	SELECT m.id, m.channel_id, m.account_id, a.name,
 	       CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END,
-	       m.created_at, m.deleted_at IS NOT NULL
+	       m.created_at, m.deleted_at IS NOT NULL,
+	       CASE WHEN m.deleted_at IS NULL THEN m.detail ELSE '' END
 	FROM messages m JOIN accounts a ON a.id = m.account_id `
 
 func scanMessages(rows *sql.Rows) ([]Message, error) {
@@ -169,7 +171,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 	for rows.Next() {
 		var m Message
 		var at int64
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted, &m.Detail); err != nil {
 			return nil, err
 		}
 		m.At = time.Unix(at, 0)
@@ -244,7 +246,7 @@ func (c *Core) DeleteMessage(actorID, messageID int64) error {
 		}
 		var at int64
 		err := tx.QueryRow(messageQuery+`WHERE m.id = ?`, messageID).
-			Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted)
+			Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted, &m.Detail)
 		if errors.Is(err, sql.ErrNoRows) {
 			// Utan en rad att peka på avgör rollen vad svaret blir, så
 			// att en medlem inte kan ta reda på vilka rader som finns.
@@ -276,7 +278,7 @@ func (c *Core) DeleteMessage(actorID, messageID int64) error {
 		return c.audit(tx, &actorID, "message.delete", "#"+strconv.FormatInt(messageID, 10), "skriven av "+m.Author)
 	})
 	if err == nil {
-		m.Body, m.Deleted = "", true
+		m.Body, m.Detail, m.Deleted = "", "", true
 		c.opts.Notifier.MessageDeleted(m, audience)
 	}
 	return err
