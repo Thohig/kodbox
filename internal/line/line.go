@@ -62,6 +62,11 @@ type Server struct {
 	guestsPerIP *limits.Slots
 	codeRate    *limits.Rate // kodförsök per IP
 
+	gitPerAccount *limits.Slots // samtidiga hämtningar och pushar per konto
+	gitTotal      *limits.Slots
+	stopping      context.Context // avbryts när programmet stängs
+	stop          context.CancelFunc
+
 	mu       sync.Mutex
 	sessions map[*session]struct{}
 	closing  bool
@@ -69,7 +74,10 @@ type Server struct {
 
 func New(cfg config.Config, c *core.Core, h *hub.Hub, repos *repo.Store, log *slog.Logger) *Server {
 	l := cfg.Limits
+	stopping, stop := context.WithCancel(context.Background())
 	return &Server{
+		gitPerAccount: limits.NewSlots(2), gitTotal: limits.NewSlots(8),
+		stopping: stopping, stop: stop,
 		cfg: cfg, core: c, hub: h, log: log,
 		repos: repos, server: sysinfo.NewReader(cfg.DataDir),
 		guestsTotal: limits.NewSlots(l.GuestsTotal),
@@ -154,6 +162,7 @@ func (s *Server) deps() ui.Deps {
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar
 // tills de är klara eller tiden är ute. Nya sessioner avslutas direkt.
 func (s *Server) Shutdown(ctx context.Context) {
+	s.stop()
 	s.mu.Lock()
 	s.closing = true
 	for run := range s.sessions {

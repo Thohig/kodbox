@@ -27,20 +27,25 @@ import (
 // Handler tar hand om en uppringd terminal tills sessionen är slut.
 type Handler func(line.Terminal)
 
+// GitHandler kör en hämtning eller push från en git-klient och ger
+// slutkoden. Nil betyder att git inte erbjuds.
+type GitHandler func(line.GitCall) int
+
 type Server struct {
 	cfg    config.Config
 	ssh    *ssh.Server
 	log    *slog.Logger
 	handle Handler
+	git    GitHandler
 
 	connRate  *limits.Rate  // nya anslutningar per IP
 	connTotal *limits.Slots // samtidiga anslutningar totalt
 }
 
-func New(cfg config.Config, log *slog.Logger, handle Handler) (*Server, error) {
+func New(cfg config.Config, log *slog.Logger, handle Handler, git GitHandler) (*Server, error) {
 	l := cfg.Limits
 	s := &Server{
-		cfg: cfg, log: log, handle: handle,
+		cfg: cfg, log: log, handle: handle, git: git,
 		connRate:  limits.NewRate(l.ConnectionsPerIPPerMinute, time.Minute),
 		connTotal: limits.NewSlots(l.MaxSessions + l.GuestsTotal + 20),
 	}
@@ -59,8 +64,15 @@ func New(cfg config.Config, log *slog.Logger, handle Handler) (*Server, error) {
 	srv.Handler = s.session
 	srv.HandshakeTimeout = 20 * time.Second
 	// Bara ett interaktivt skal-anrop släpps igenom, och det hamnar hos
-	// Kodbox. "exec" (ssh kodbox kommando, scp) nekas.
-	srv.SessionRequestCallback = func(_ ssh.Session, requestType string) bool {
+	// Kodbox. "exec" (ssh kodbox kommando, scp) nekas, med ett enda
+	// undantag: de två kommandon som git clone och git push använder.
+	// Inte heller de körs som de står. Kodbox slår upp projektet,
+	// kontrollerar behörigheten och startar git själv.
+	srv.SessionRequestCallback = func(sess ssh.Session, requestType string) bool {
+		if requestType == "exec" && s.git != nil {
+			_, _, ok := line.ParseGit(sess.Command())
+			return ok
+		}
 		return requestType == "shell"
 	}
 	// Övrigt är avstängt redan i biblioteket: utan SubsystemHandlers finns
@@ -100,7 +112,16 @@ func (s *Server) session(sess ssh.Session) {
 		refuse(sess, "Kodbox kräver inloggning med SSH-nyckel.")
 		return
 	case len(sess.Command()) > 0:
-		refuse(sess, "Kodbox kör inga kommandon.")
+		service, project, ok := line.ParseGit(sess.Command())
+		if !ok || s.git == nil || hasPty {
+			refuse(sess, "Kodbox kör inga kommandon.")
+			return
+		}
+		sess.Exit(s.git(line.GitCall{
+			Key: sess.PublicKey(), Client: clientKey(sess.RemoteAddr()),
+			Service: service, Project: project,
+			Stdin: sess, Stdout: sess, Stderr: sess.Stderr(), Context: sess.Context(),
+		}))
 		return
 	case !hasPty:
 		refuse(sess, "Kodbox behöver en terminal. Anslut utan -T.")

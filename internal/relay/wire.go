@@ -29,6 +29,10 @@ const (
 	frameExit    = 'x' // programmet → växeln: sessionen är slut, lägg på
 	frameRestart = 'r' // programmet → växeln: jag startas om, håll linjen (innehåll: platsen i programmet)
 
+	// Bara för git, där det inte finns någon terminal utan tre strömmar:
+	frameErr = 'e' // programmet → växeln: text till klientens stderr
+	frameEOF = 'c' // växeln → programmet: klienten har skickat klart
+
 	maxFrame = 64 * 1024
 )
 
@@ -44,6 +48,15 @@ type hello struct {
 	// Resume är platsen i programmet som det förra programmet uppgav
 	// när det stängdes. Växeln bär den bara vidare, utan att tolka den.
 	Resume []byte `json:"resume,omitempty"`
+
+	// Git är satt när det som ringer är en git-klient och inte en
+	// terminal.
+	Git *gitHello `json:"git,omitempty"`
+}
+
+type gitHello struct {
+	Service string `json:"service"`
+	Project string `json:"project"`
 }
 
 type window struct {

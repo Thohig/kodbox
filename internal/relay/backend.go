@@ -104,6 +104,16 @@ func (b *Backend) serve(conn net.Conn) {
 	defer term.stop()
 	go term.readLoop()
 
+	if g := term.hello.Git; g != nil {
+		exit := b.lines.Git(line.GitCall{
+			Key: term.key, Client: term.hello.Client, Service: g.Service, Project: g.Project,
+			Stdin: term.input, Stdout: term, Stderr: frameWriter{term, frameErr}, Context: term.ctx,
+		})
+		conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		term.send(frameExit, []byte{byte(min(exit, 255))})
+		return
+	}
+
 	restarting, position := b.lines.Serve(term)
 
 	// Hinner inte växeln ta emot beskedet stängs anslutningen ändå.
@@ -168,6 +178,8 @@ func (t *remoteTerm) readLoop() {
 			if _, err := t.feed.Write(payload); err != nil {
 				return
 			}
+		case frameEOF:
+			t.feed.Close()
 		case frameWindow:
 			var w window
 			if json.Unmarshal(payload, &w) != nil {
@@ -196,11 +208,20 @@ func (t *remoteTerm) send(kind byte, payload []byte) error {
 
 func (t *remoteTerm) Read(p []byte) (int, error) { return t.input.Read(p) }
 
-func (t *remoteTerm) Write(p []byte) (int, error) {
+func (t *remoteTerm) Write(p []byte) (int, error) { return frameWriter{t, frameData}.Write(p) }
+
+// frameWriter skriver till växeln som ramar av ett visst slag.
+type frameWriter struct {
+	t    *remoteTerm
+	kind byte
+}
+
+func (w frameWriter) Write(p []byte) (int, error) {
+	t := w.t
 	written := 0
 	for len(p) > 0 {
 		chunk := p[:min(len(p), maxFrame/2)]
-		if err := t.send(frameData, chunk); err != nil {
+		if err := t.send(w.kind, chunk); err != nil {
 			return written, err
 		}
 		written += len(chunk)

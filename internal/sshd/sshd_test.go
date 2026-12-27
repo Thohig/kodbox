@@ -104,6 +104,7 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 	}
 
 	var handle Handler
+	var git GitHandler
 	if split {
 		// Unix-socketar har kort maxlängd på sökvägen, så den får en
 		// egen kort mapp i stället för testets långa.
@@ -131,13 +132,15 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 		b.crashBackend = func() { backend.Close() }
 		b.startBackend()
 		t.Cleanup(func() { backend.Close() })
-		handle = relay.NewGateway(cfg.SocketPath(), cfg.RestartWait(), log).Serve
+		gw := relay.NewGateway(cfg.SocketPath(), cfg.RestartWait(), log)
+		handle, git = gw.Serve, gw.Git
 	} else {
 		lines := newApp()
 		handle = func(t line.Terminal) { lines.Serve(t) }
+		git = lines.Git
 	}
 
-	srv, err := New(cfg, log, handle)
+	srv, err := New(cfg, log, handle, git)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,3 +642,5 @@ func TestClientWithoutWindowSizeGetsEightyByTwentyFour(t *testing.T) {
 	tm.expect("Kod:")
 	tm.expect("Ctrl+C lägg på")
 }
+
+func parseGitForTest(command []string) (string, string, bool) { return line.ParseGit(command) }

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -112,6 +113,61 @@ func (g *Gateway) connect(t line.Terminal, input <-chan []byte, size *line.Windo
 			case <-t.Context().Done():
 				return nil
 			}
+		}
+	}
+}
+
+// Git kopplar en git-klient till programmet bakom och ger slutkoden.
+// Här hålls ingen linje: startas programmet om mitt i en hämtning eller
+// push avbryts den, och klienten får försöka igen.
+func (g *Gateway) Git(call line.GitCall) int {
+	conn, err := net.DialTimeout("unix", g.socket, time.Second)
+	if err != nil {
+		fmt.Fprintln(call.Stderr, "Kodbox: uppdateras just nu. Försök igen om en stund.")
+		return 1
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(call.Context, func() { conn.Close() })
+	defer stop()
+
+	payload, err := json.Marshal(hello{
+		Key:    strings.TrimSpace(string(ssh.MarshalAuthorizedKey(call.Key))),
+		Client: call.Client,
+		Git:    &gitHello{Service: call.Service, Project: call.Project},
+	})
+	if err != nil || writeFrame(conn, frameHello, payload) != nil {
+		return 1
+	}
+	go func() {
+		buf := make([]byte, maxFrame/2)
+		for {
+			n, err := call.Stdin.Read(buf)
+			if n > 0 && writeFrame(conn, frameData, buf[:n]) != nil {
+				return
+			}
+			if err != nil {
+				writeFrame(conn, frameEOF, nil)
+				return
+			}
+		}
+	}()
+	for {
+		kind, payload, err := readFrame(conn)
+		switch {
+		case err != nil:
+			fmt.Fprintln(call.Stderr, "Kodbox: avbrutet. Försök igen om en stund.")
+			return 1
+		case kind == frameData:
+			if _, err := call.Stdout.Write(payload); err != nil {
+				return 1
+			}
+		case kind == frameErr:
+			call.Stderr.Write(payload)
+		case kind == frameExit:
+			if len(payload) == 1 {
+				return int(payload[0])
+			}
+			return 1
 		}
 	}
 }

@@ -191,7 +191,7 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 			fmt.Fprintln(t, line.RestartNotice)
 			fmt.Fprintln(t, "NO CARRIER")
 		}
-	})
+	}, lines.Git)
 	if err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func cmdBackend(cfg config.Config, db *sql.DB) error {
 func cmdGateway(cfg config.Config) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	gateway := relay.NewGateway(cfg.SocketPath(), cfg.RestartWait(), log)
-	srv, err := sshd.New(cfg, log, gateway.Serve)
+	srv, err := sshd.New(cfg, log, gateway.Serve, gateway.Git)
 	if err != nil {
 		return err
 	}
