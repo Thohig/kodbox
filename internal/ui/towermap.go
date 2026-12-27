@@ -42,6 +42,15 @@ var junctions = []rune(" ╵╶└╷│┌├╴┘─┴┐┤┬┼")
 // towerMap ritar det vandraren känner till, som ett fönster på högst
 // width × height tecken runt vandraren när tornet inte ryms.
 func towerMap(st ormtornet.State, width, height int) []string {
+	if me, ok := st.Me(); ok {
+		return towerMapAt(st, width, height, me.X, me.Y)
+	}
+	return towerMapAt(st, width, height, -1, -1)
+}
+
+// towerMapAt ritar kartan med rummet (atX, atY) i mitten av fönstret, eller
+// tornets mitt när det rummet inte finns.
+func towerMapAt(st ormtornet.State, width, height, atX, atY int) []string {
 	n := st.Size
 	w, h := 4*n+1, 2*n+1
 	cells := make([][]mapCell, h)
@@ -106,10 +115,17 @@ func towerMap(st ormtornet.State, width, height int) []string {
 		}
 	}
 	centerX, centerY := w/2, h/2
+	if inside(atX, atY) {
+		centerX, centerY = 4*atX+2, 2*atY+1
+	}
+	me, here := st.Me()
 	for _, p := range st.Players {
 		if p.ID != st.You && !p.Hidden && p.Status != ormtornet.StatusOut && inside(p.X, p.Y) {
-			// Står flera i rummet visas den första; panelen nämner alla.
-			for _, slot := range []int{0, 1} {
+			// Ryms inte alla i rummet nämner panelen dem ändå.
+			for slot := range 3 {
+				if slot == 1 && here && p.X == me.X && p.Y == me.Y {
+					continue // där står man själv
+				}
 				if at := cells[2*p.Y+1][4*p.X+1+slot]; at.r == ' ' {
 					put(p.X, p.Y, slot, rune('1'+p.Slot%9), &styleTitle)
 					break
@@ -117,9 +133,8 @@ func towerMap(st ormtornet.State, width, height int) []string {
 			}
 		}
 	}
-	if me, ok := st.Me(); ok && inside(me.X, me.Y) {
+	if here && inside(me.X, me.Y) {
 		put(me.X, me.Y, 1, '@', &styleAccent)
-		centerX, centerY = 4*me.X+2, 2*me.Y+1
 	}
 
 	for y := range across {

@@ -43,6 +43,9 @@ type towerPlay struct {
 	over    *pages
 	overAsk bool // de tidigare rundorna är på väg
 	end     *pages
+	last    *pages // slutet av förra vandringen, att läsa i lobbyn
+	won     string // vem som vann den vandring som senast tog slut
+	toLobby bool   // Enter har tryckts en gång i slutet
 	message string
 	leaving bool // Esc har tryckts en gång
 }
@@ -53,7 +56,11 @@ type (
 		event any
 		open  bool
 	}
-	playTick struct{ owner *towerPlay }
+	playTick   struct{ owner *towerPlay }
+	replayTick struct {
+		owner  *towerPlay
+		replay *towerReplay
+	}
 )
 
 func enterTower(e *env, t ormtornet.Tower) *towerPlay {
@@ -108,6 +115,8 @@ func (p *towerPlay) hints() string {
 		return hintLine(hint("Esc", "salen"))
 	case p.st.Phase == ormtornet.PhaseLobby:
 		return hintLine(hint("Enter", "redo"), hint("↑↓", "klass"), hint("Mellanslag", "önska"), hint("+-", "AI"), hint("B", "boken"), hint("Esc", "salen"))
+	case p.st.Phase == ormtornet.PhaseEnd && p.end.replay() != nil:
+		return p.end.hints("salen")
 	case p.st.Phase == ormtornet.PhaseEnd:
 		return hintLine(hint("Enter", "till lobbyn"), hint("←→", "flik"), hint("↑↓", "bläddra"), hint("Esc", "salen"))
 	case len(p.big) > 0:
@@ -136,6 +145,14 @@ func (p *towerPlay) update(msg tea.Msg) (screen, tea.Cmd) {
 		if msg.owner == p {
 			return p, p.tick()
 		}
+	case replayTick:
+		if msg.owner == p {
+			msg.replay.ticking = false
+			if msg.replay == p.shownReplay() {
+				msg.replay.advance()
+			}
+			return p, p.playReplay()
+		}
 	case bookLoaded:
 		if msg.owner != screen(p) {
 			return p, nil
@@ -151,9 +168,31 @@ func (p *towerPlay) update(msg tea.Msg) (screen, tea.Cmd) {
 			return p, goTo(newMenu)
 		}
 	case tea.KeyPressMsg:
-		return p, p.key(msg)
+		cmd := p.key(msg)
+		return p, tea.Batch(cmd, p.playReplay())
 	}
 	return p, nil
+}
+
+// shownReplay är reprisen när den syns, annars nil.
+func (p *towerPlay) shownReplay() *towerReplay {
+	switch {
+	case p.over != nil:
+		return p.over.replay()
+	case p.ended == "" && p.got && p.st.Phase == ormtornet.PhaseEnd:
+		return p.end.replay()
+	}
+	return nil
+}
+
+// playReplay ser till att reprisen går vidare så länge den syns och spelas.
+func (p *towerPlay) playReplay() tea.Cmd {
+	r := p.shownReplay()
+	if r == nil || !r.playing || r.ticking {
+		return nil
+	}
+	r.ticking = true
+	return tea.Tick(replayPace, func(time.Time) tea.Msg { return replayTick{p, r} })
 }
 
 // receive tar emot en händelse från tornet.
@@ -218,6 +257,11 @@ func (p *towerPlay) receive(event any) {
 func (p *towerPlay) newState(st ormtornet.State) {
 	before := p.st
 	if !p.got || before.Phase != st.Phase {
+		if p.end != nil {
+			p.last = p.end
+			p.last.name = "Förra vandringen"
+		}
+		p.toLobby = false
 		p.over, p.end, p.leaving, p.overAsk, p.message = nil, nil, false, false, ""
 		switch st.Phase {
 		case ormtornet.PhaseLobby:
@@ -230,7 +274,7 @@ func (p *towerPlay) newState(st ormtornet.State) {
 		}
 	}
 	if st.Phase == ormtornet.PhaseEnd && p.end == nil {
-		p.end = endPages(st)
+		p.end, p.won = endPages(st), winnerText(st)
 	}
 	p.st, p.got, p.lost = st, true, false
 	p.deadline = time.Now().Add(time.Duration(st.DeadlineMs) * time.Millisecond)
@@ -269,13 +313,20 @@ func (p *towerPlay) key(msg tea.KeyPressMsg) tea.Cmd {
 	case ormtornet.PhaseLobby:
 		return p.lobbyKey(key)
 	case ormtornet.PhaseEnd:
+		again := p.toLobby
+		p.toLobby = false
 		switch key {
 		case "enter":
-			p.play.Ready()
+			// Den sista rösten tar bort slutet för alla, så ett Enter som
+			// var tänkt för vandringen ska inte räknas.
+			if again {
+				p.play.Ready()
+			}
+			p.toLobby = !again
 		case "esc", "q":
 			return p.leave()
 		default:
-			p.end.update(msg, p.env.bodyHeight()-2)
+			p.end.update(msg, p.endRows())
 		}
 		return nil
 	}
@@ -288,6 +339,10 @@ func (p *towerPlay) lobbyKey(key string) tea.Cmd {
 		p.play.Ready()
 	case "esc", "q":
 		return p.leave()
+	case "r":
+		if p.last != nil {
+			p.over = p.last
+		}
 	case "up", "k":
 		p.class = max(p.class-1, 0)
 	case "down", "j":
@@ -451,6 +506,9 @@ func (p *towerPlay) viewLobby() string {
 	if n := p.notice(); n != "" {
 		top += "\n" + n
 	}
+	if p.last != nil {
+		top += "\n" + styleDim.Render("Förra vandringen: ") + p.won + " " + styleKey.Render("R") + styleDim.Render(" visar den igen.")
+	}
 	lines := append(strings.Split(wrap(top, e.width), "\n"), "")
 	for _, w := range st.Players {
 		mark := styleDim.Render("○ ")
@@ -508,11 +566,23 @@ func (p *towerPlay) viewEnd() string {
 	if s := p.seconds(); s != "" {
 		state += styleDim.Render(" · om " + s)
 	}
+	if p.toLobby {
+		state = styleKey.Render("Tryck Enter igen för att gå till lobbyn.")
+	}
 	if n := p.notice(); n != "" {
 		state = n
 	}
-	return p.end.view(e.width, e.bodyHeight()-2) + "\n" + strings.Repeat("\n", max(e.bodyHeight()-2-lipgloss.Height(p.end.view(e.width, e.bodyHeight()-2)), 0)) + "\n" + state
+	// Vinnaren står överst, vilken flik man än läser.
+	rows := p.endRows()
+	body := p.end.view(e.width, rows)
+	return p.wonLine() + "\n" + body + strings.Repeat("\n", max(rows-lipgloss.Height(body), 0)) + "\n\n" + state
 }
+
+func (p *towerPlay) wonLine() string { return wrap(p.won, p.env.width) }
+
+// endRows är raderna för flikarna i slutet: under vinnaren, och över
+// raden om lobbyn.
+func (p *towerPlay) endRows() int { return p.env.bodyHeight() - 2 - lipgloss.Height(p.wonLine()) }
 
 func (p *towerPlay) viewPlay() string {
 	e, st := p.env, p.st

@@ -57,7 +57,7 @@ func TestTowerLive(t *testing.T) {
 
 	// Pröva väggarna runt, ta det som finns och slåss när det går.
 	moves := []string{"\x1b[C", "\x1b[B", "\x1b[D", "\x1b[A", "s"}
-	over := func(tm *term) bool { return strings.Contains(tm.text(), "[Sanningen]") }
+	over := func(tm *term) bool { return strings.Contains(tm.text(), "[Placeringen]") }
 	for i := 0; !over(wide) || !over(slim); i++ {
 		if i > 400 {
 			show("fastnade")
@@ -80,12 +80,14 @@ func TestTowerLive(t *testing.T) {
 		}
 	}
 	show("slutet")
-	for range 4 {
+	for range 5 {
 		wide.press("\x1b[C")
-		wide.pause()
+		slim.press("\x1b[C")
+		time.Sleep(3 * time.Second) // reprisen hinner några rundor
 		show("nästa flik")
 	}
-	wide.press("\r")
-	slim.press("\r")
+	wide.press("\r\r")
+	slim.press("\r\r")
 	wide.expect("Vid tornets fot")
+	wide.expect("Förra vandringen")
 }

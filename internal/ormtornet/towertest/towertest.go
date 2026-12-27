@@ -28,6 +28,7 @@ type Server struct {
 	seats    map[string]*wanderer // på märke
 	phase    string
 	round    int
+	frames   []any // reprisen: var alla stod efter varje runda
 	closed   bool
 	Protocol int
 	joins    []map[string]string
@@ -180,7 +181,8 @@ func (s *Server) serve(ws *websocket.Conn) {
 				all = all && p.ready
 			}
 			if all && s.phase == "lobby" {
-				s.phase, s.round = "spel", 1
+				s.phase, s.round, s.frames = "spel", 1, nil
+				s.note()
 				for ws := range s.conns {
 					websocket.JSON.Send(ws, map[string]any{"t": "intrade", "kort": map[string]string{"rubrik": "Du kliver in", "text": "Du är Kartritaren."}})
 					websocket.JSON.Send(ws, map[string]any{"t": "rum", "text": "Ett välvt portrum.", "har": "Porten står öppen."})
@@ -243,9 +245,27 @@ func (s *Server) act(ws *websocket.Conn, me *wanderer, a string) {
 			}
 		}
 	}
+	s.note()
 	if inside == 0 {
 		s.phase = "slut"
 	}
+}
+
+// people är vandrarna i den ordning de kom.
+func (s *Server) people() []*wanderer {
+	out := make([]*wanderer, len(s.seats))
+	for _, p := range s.seats {
+		out[p.id-1] = p
+	}
+	return out
+}
+
+func (s *Server) note() {
+	frame := []any{}
+	for _, p := range s.people() {
+		frame = append(frame, map[string]any{"x": p.x, "y": 0, "s": p.status, "g": p.gold})
+	}
+	s.frames = append(s.frames, frame)
 }
 
 func (s *Server) state(me *wanderer) map[string]any {
@@ -280,9 +300,17 @@ func (s *Server) state(me *wanderer) map[string]any {
 	if s.phase == "slut" {
 		st["results"] = results
 		st["epilog"] = []any{map[string]string{"text": "Så var det med den saken."}}
-		st["guldbok"] = []any{map[string]any{"namn": me.name, "berattelse": []any{map[string]string{"text": "Hen gick in genom porten."}},
+		st["guldbok"] = []any{map[string]any{"namn": me.name, "berattelse": []any{map[string]string{"text": "Hen gick in genom porten."},
+			map[string]any{"text": "Ormen sov tungt.", "runda": 4, "kort": map[string]string{"rubrik": "En näve ur kammaren"}}},
 			"rader": []any{map[string]any{"runda": 4, "text": "Skatten i kammaren", "guld": 45, "summa": 45}}}}
 		st["vandring"] = journey()
+		st["vandrarna"] = []any{map[string]string{"namn": me.name, "titel": "Skattsökaren", "stund": "Tog en näve ur kammaren."}}
+		who := []any{}
+		for _, p := range s.people() {
+			who = append(who, map[string]any{"namn": p.name, "slot": p.id - 1})
+		}
+		st["repris"] = map[string]any{"storlek": 9, "rum": rooms, "vandrare": who, "rundor": s.frames,
+			"kammare": []any{map[string]int{"x": 2, "y": 0, "fran": 0}}}
 	}
 	return st
 }

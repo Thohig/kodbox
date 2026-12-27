@@ -26,6 +26,8 @@ type page struct {
 	name  string
 	paras []string
 	fixed bool
+	// replay: fliken är reprisen, som ritas om för varje runda.
+	replay *towerReplay
 }
 
 // update bläddrar. Svaret säger om tangenten användes.
@@ -37,16 +39,24 @@ func (p *pages) update(key tea.KeyPressMsg, rows int) bool {
 	case "left", "shift+tab":
 		step = len(p.tabs) - 1
 	default:
+		if r := p.replay(); r != nil {
+			return r.update(key)
+		}
 		return p.pager.update(key, rows-2)
 	}
 	p.at = (p.at + step) % len(p.tabs)
 	p.width, p.top = 0, 0
+	if r := p.replay(); r != nil {
+		r.open()
+	}
 	return true
 }
 
 func (p *pages) view(width, rows int) string {
 	tab := p.tabs[p.at]
-	if p.width != width {
+	if tab.replay != nil {
+		p.lines, p.top = tab.replay.view(width, rows-2), 0
+	} else if p.width != width {
 		p.width = width
 		if tab.fixed {
 			p.lines = tab.paras
@@ -75,7 +85,13 @@ func (p *pages) view(width, rows int) string {
 	return head + "\n\n" + p.pager.view(width, rows-2)
 }
 
+// replay är reprisen när dess flik är framme, annars nil.
+func (p *pages) replay() *towerReplay { return p.tabs[p.at].replay }
+
 func (p *pages) hints(back string) string {
+	if r := p.replay(); r != nil {
+		return hintLine(append(r.hints(), hint("←→", "flik"), hint("Esc", back))...)
+	}
 	hints := []string{hint("↑↓", "bläddra")}
 	if len(p.tabs) > 1 {
 		hints = append([]string{hint("←→", "flik")}, hints...)
@@ -215,74 +231,4 @@ func cardText(c ormtornet.Card) string {
 		text += ": " + string(c.Text)
 	}
 	return text
-}
-
-// endPages är slutet: epilogen, placeringen, allas böcker, den egna
-// vandringen och hela tornet.
-func endPages(st ormtornet.State) *pages {
-	p := &pages{name: "Vandringen är slut"}
-	truth := page{name: "Sanningen"}
-	for _, l := range st.Epilogue {
-		truth.paras = append(truth.paras, string(l.Text))
-	}
-	if len(truth.paras) > 0 {
-		p.tabs = append(p.tabs, truth)
-	}
-
-	me, _ := st.Me()
-	var rows []string
-	for _, r := range st.Results {
-		name := styleBold.Render(string(r.Name))
-		if r.Name == me.Name {
-			name = styleAccent.Render(string(r.Name)) + styleDim.Render(" (du)")
-		}
-		how := fmt.Sprintf("%d guld", r.Treasure)
-		switch {
-		case r.Status == ormtornet.StatusDead:
-			how = "död"
-		case r.Status == ormtornet.StatusLost && r.Treasure > 0:
-			how = fmt.Sprintf("förlorad med %d guld", r.Treasure)
-		case r.Status == ormtornet.StatusLost:
-			how = "förlorad"
-		case r.Treasure == 0:
-			how = "tomhänt"
-		}
-		row := fmt.Sprintf("%2d. ", r.Place) + name + "  " + how
-		if r.Winner {
-			row += styleKey.Render("  ★")
-		}
-		if r.AI {
-			row += styleDim.Render("  ~ AI spelade en del")
-		}
-		rows = append(rows, row)
-	}
-	if len(rows) == 0 {
-		rows = []string{styleDim.Render("Ingen kom ut.")}
-	}
-	p.tabs = append(p.tabs, page{name: "Placeringen", paras: []string{strings.Join(rows, "\n")}})
-
-	books := page{name: "Böckerna"}
-	for _, s := range st.Books {
-		books.paras = append(books.paras, styleTitle.Render(string(s.Name)))
-		for _, part := range s.Parts {
-			books.paras = append(books.paras, string(part.Text))
-		}
-		var gold []string
-		for _, g := range s.Gold {
-			gold = append(gold, styleDim.Render(fmt.Sprintf("Runda %d  %+d → %d  ", g.Round, g.Amount, g.Total))+string(g.Text))
-		}
-		if len(gold) > 0 {
-			books.paras = append(books.paras, strings.Join(gold, "\n"))
-		}
-	}
-	if len(books.paras) > 0 {
-		p.tabs = append(p.tabs, books)
-	}
-	if st.Journey != nil {
-		p.tabs = append(p.tabs, journeyPage(*st.Journey, false))
-	}
-	if len(st.Rooms) > 0 {
-		p.tabs = append(p.tabs, page{name: "Tornet", fixed: true, paras: towerMap(st, 4*st.Size+1, 2*st.Size+1)})
-	}
-	return p
 }

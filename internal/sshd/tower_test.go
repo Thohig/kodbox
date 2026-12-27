@@ -86,17 +86,46 @@ func TestTowerWandering(t *testing.T) {
 	tm.expect("Välj ditt drag")
 	tm.press("\x1b[D")
 
-	tm.expect("Så var det med den saken.")
+	// Vinnaren står överst, vilken flik man än läser.
+	tm.expect("★ Du vann med 45 guld!")
+	tm.expect("★ Dagny Ekfot (du)  45 guld")
+	tm.expect("Skattsökaren. Tog en näve ur kammaren.")
 	tm.press("\x1b[C")
-	tm.expect("Dagny Ekfot (du)  45 guld")
-	tm.press("\x1b[C")
+	tm.expect("[Krönikan]")
+	tm.expect("Runda 4 · En näve ur kammaren")
 	tm.expect("Skatten i kammaren")
+
+	// Reprisen spelar sig själv, och går att stega i.
+	tm.press("\x1b[C")
+	tm.expect("Före vandringen")
+	tm.expect("Runda 1 av")
+	tm.press("\x1b[1~")
+	tm.expect("Före vandringen  pausad")
+	tm.expect("║ @")
+	tm.press("\x1b[B\x1b[B\x1b[B\x1b[B")
+	tm.expect("Dagny Ekfot: En näve ur kammaren")
+	tm.press("\x1b[4~")
+	tm.expect("Slutet")
+	tm.expect("@ Dagny Ekfot 45 guld · ute")
+	tm.expect("★ Du vann med 45 guld!")
+
+	tm.press("\x1b[C")
+	tm.expect("Så var det med den saken.")
 	tm.press("\x1b[C")
 	tm.expect("Du gick genom 3 rum.")
 	tm.press("\x1b[C")
 	tm.expect("[Tornet]")
 	tm.expect("║ @    x   $│")
 	tm.press("\r")
+	tm.expect("Tryck Enter igen")
+	tm.press("\r")
+	tm.expect("Vid tornets fot")
+
+	// Slutet går att läsa i lobbyn, också när de andra har röstat dit en.
+	tm.expect("Förra vandringen: ★ Du vann")
+	tm.press("r")
+	tm.expect("[Tornet]")
+	tm.press("\x1b")
 	tm.expect("Vid tornets fot")
 }
 

@@ -545,8 +545,11 @@ huvudmenyn.
   **S** tar, **D** dricker, **V** visar väskan, **L** de tidigare rundorna och
   PgDn resten av texten. **T** och det som går att göra i rummet nämns i
   panelen när det gäller.
-- **I slutet** finns epilogen, placeringen, allas böcker, den egna vandringen
-  och hela tornet i var sin flik.
+- **I slutet** står vinnaren överst. Under finns placeringen, krönikan (allas
+  böcker), reprisen, epilogen, den egna vandringen och hela tornet i var sin
+  flik. Reprisen spelar sig själv: mellanslag pausar, ↑↓ stegar en runda och
+  **F** följer nästa vandrare. Enter två gånger går till lobbyn, och där visar
+  **R** förra vandringen igen.
 - **Bryts något** kommer man tillbaka som samma vandrare: när nätet hackar,
   när Kodbox startas om i delad drift, och från salen om man har lämnat ett
   pågående torn.

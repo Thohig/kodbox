@@ -103,7 +103,54 @@ type State struct {
 	Epilogue []struct {
 		Text Text `json:"text"`
 	} `json:"epilog"`
-	Books []Story `json:"guldbok"`
+	Books  []Story  `json:"guldbok"`
+	People []Person `json:"vandrarna"`
+	Replay *Replay  `json:"repris"`
+}
+
+// Person är raden om en vandrare i slutet: titeln och den största stunden.
+type Person struct {
+	Name   Text `json:"namn"`
+	Title  Text `json:"titel"`
+	Moment Text `json:"stund"`
+}
+
+// Replay är hela vandringen igen: var alla stod innan den började, efter
+// varje runda och när den var slut.
+type Replay struct {
+	Size   int    `json:"storlek"`
+	Rooms  []Room `json:"rum"`
+	People []struct {
+		Name Text `json:"namn"`
+		Slot int  `json:"slot"`
+	} `json:"vandrare"`
+	Frames   [][]ReplayStep `json:"rundor"` // en ReplayStep för var och en i People
+	Chambers []struct {     // var skattkammaren låg, från rundan From
+		X    int `json:"x"`
+		Y    int `json:"y"`
+		From int `json:"fran"`
+	} `json:"kammare"`
+	Wakes []int `json:"vaknar"` // rundorna då ormen vaknade
+}
+
+type ReplayStep struct {
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Status string `json:"s"`
+	Gold   int    `json:"g"`
+	Cellar bool   `json:"v"`
+}
+
+func (r *Replay) valid() bool {
+	if r.Size <= 0 || r.Size > 99 || len(r.Frames) == 0 || len(r.People) == 0 {
+		return false
+	}
+	for _, frame := range r.Frames {
+		if len(frame) != len(r.People) {
+			return false
+		}
+	}
+	return true
 }
 
 // Class är en klass som en vandrare kan ha.
@@ -151,7 +198,9 @@ type Journey struct {
 type Story struct {
 	Name  Text `json:"namn"`
 	Parts []struct {
-		Text Text `json:"text"`
+		Text  Text  `json:"text"`
+		Round int   `json:"runda"`
+		Card  *Card `json:"kort"`
 	} `json:"berattelse"`
 	Gold []struct {
 		Round  int  `json:"runda"`
@@ -210,7 +259,8 @@ type Result struct {
 	Status   string `json:"status"`
 	Winner   bool   `json:"winner"`
 	AI       bool   `json:"ai"`
-	Place    int    `json:"plats"`
+	Place    int    `json:"plats"`  // 0 när ingen kom ut
+	Saved    bool   `json:"sakert"` // kom inte ut igen, men har guld säkert ute
 }
 
 // Me är den egna vandraren.
@@ -288,6 +338,9 @@ func decode(raw []byte) any {
 	switch head.T {
 	case "state":
 		if s, ok := read[State](raw); ok && s.valid() {
+			if s.Replay != nil && !s.Replay.valid() {
+				s.Replay = nil
+			}
 			return s
 		}
 	case "rum":
