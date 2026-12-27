@@ -109,13 +109,14 @@ Sysop kan skapa inbjudningskoder och kanaler, stänga av och öppna konton och
 läsa loggen över vad sysopar har gjort. Att stänga av ett konto bryter dess
 pågående sessioner direkt.
 
-**Huvudmenyn** har tre rutor i en bred terminal. Överst står de senaste
+**Huvudmenyn** har rutor i en bred terminal. Överst står de senaste
 raderna i chatten, från alla kanaler du ser, med en prick framför dem du
 inte har läst och en rad om vilka som skriver just nu. Rutan är bara till
 för att läsa: tryck **C** för att svara, och det är först i chatten som
 raderna räknas som lästa. Programkörningar visas inte i rutan, bara i
 projektets kanal och under Provkör. Under den står servern (operativsystem,
-processor, minne och ledigt på disken) och de senast tillagda funktionerna.
+processor, minne och ledigt på disken) och de senast tillagda funktionerna,
+och därunder vädret, om det är påslaget på servern.
 I en smal terminal står chatten som rader under "Sedan sist", och
 uppgifterna om servern finns under **I**. Listan över nyheter
 står i `internal/ui/info.go`; lägg till en rad där när något nytt är klart.
@@ -580,6 +581,26 @@ go run . -vaktare -addr 127.0.0.1:8790 -origins ssh://kodbox -torn-flaggor "-min
 KODBOX_TOWER=http://127.0.0.1:8790/ormtornet go test -v -run TowerLive ./internal/sshd
 ```
 
+## Väder (valfritt)
+
+En ruta på huvudmenyn med vädret nu och de närmaste tre dagarna, och fem
+dagar under **I**. Prognosen kommer från SMHI:s öppna data och behöver inget
+konto. Slå på det i `kodbox.toml` och starta om Kodbox (i delad drift räcker
+`kodbox-backend`):
+
+```toml
+[weather]
+enabled = true
+# place     = "Göteborg"
+# latitude  = 57.71
+# longitude = 11.97
+```
+
+Kodbox hämtar prognosen högst en gång i halvtimmen för alla tillsammans, och
+bara när någon är inne. Det enda som skickas är koordinaterna. Svarar inte
+SMHI visas den senaste prognosen i tolv timmar, och sedan försvinner rutan.
+I en låg terminal visas den inte, så att chatten får plats.
+
 ## Doors
 
 En door är ett program som får sessionens terminal en stund och lämnar
@@ -662,6 +683,7 @@ internal/
   files/           filarkivets innehåll på disk
   sysinfo/         serverns operativsystem, processor, minne och disk
   ormtornet/       klienten till spelet Ormtornet
+  weather/         väderprognosen från SMHI
   hub/             vilka som är inne, utskick till sessionerna
   limits/          spärrar per IP-adress, konto och tid
   sanitize/        rensar styrkoder ur text från användare

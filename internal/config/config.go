@@ -30,6 +30,7 @@ type Config struct {
 	Containers Containers `toml:"containers"`
 	Files      Files      `toml:"files"`
 	Ormtornet  Ormtornet  `toml:"ormtornet"`
+	Weather    Weather    `toml:"weather"`
 
 	// SecretKeyFile är nyckelfilen för hemligheter i databasen. Tom
 	// betyder secret.key i data_dir. Skapas vid första starten.
@@ -72,6 +73,7 @@ func Default() Config {
 		RestartWaitSeconds: 60,
 		Timezone:           "Europe/Stockholm",
 		BackupKeepDays:     14,
+		Weather:            Weather{Place: "Göteborg", Latitude: 57.71, Longitude: 11.97},
 		Limits: Limits{
 			ConnectionsPerIPPerMinute: 10,
 			MaxSessions:               200,
@@ -140,6 +142,9 @@ func (c Config) validate() error {
 	}
 	if f := c.Files; f.MaxFileMB < 0 || f.PerAccountMB < 0 || f.TotalMB < 0 || f.Minutes < 0 {
 		return errors.New("värdena under [files] får inte vara negativa")
+	}
+	if w := c.Weather; w.Enabled && (w.Place == "" || w.Latitude < -90 || w.Latitude > 90 || w.Longitude < -180 || w.Longitude > 180) {
+		return errors.New("[weather] behöver place, och latitude och longitude i grader")
 	}
 	if c.RestartWaitSeconds <= 0 {
 		return errors.New("restart_wait_seconds måste vara större än 0")
@@ -261,6 +266,16 @@ type Ormtornet struct {
 func (o Ormtornet) Enabled() bool { return o.Server != "" }
 
 func (o Ormtornet) OriginURL() string { return or(o.Origin, "ssh://kodbox") }
+
+// Weather är väderrutan på huvudmenyn, med prognosen från SMHI. Avstängd
+// som standard, eftersom servern då frågar någon annan.
+type Weather struct {
+	Enabled   bool    `toml:"enabled"`
+	Place     string  `toml:"place"`
+	Latitude  float64 `toml:"latitude"`
+	Longitude float64 `toml:"longitude"`
+	API       string  `toml:"api"` // tom = SMHI
+}
 
 // SecretKeyPath är nyckelfilen som hemligheter i databasen krypteras
 // med. Den ska inte ligga i samma backup som databasen.

@@ -190,7 +190,18 @@ func (m *menu) view() string {
 	// Kodbox till höger om menyn.
 	const menuWidth = 19
 	if side := boxes(e, e.width-menuWidth); side != "" {
-		menuText = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(menuWidth).Render(menuText), side)
+		beside := func(side string) string {
+			return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(menuWidth).Render(menuText), side)
+		}
+		plain := beside(side)
+		// Vädret står under de två, där menyn ändå är högre än de är. I en
+		// låg terminal får det inte tränga undan chatten.
+		if w := weatherBox(e, e.width-menuWidth); w != "" {
+			if with := beside(side + "\n" + w); lipgloss.Height(with) == lipgloss.Height(plain) || m.chatRoom(greeting, with) >= min(len(m.chatLines()), 3) {
+				plain = with
+			}
+		}
+		menuText = plain
 	}
 	if m.message != "" {
 		menuText += "\n\n" + styleError.Render(m.message)
@@ -219,6 +230,16 @@ func (m *menu) view() string {
 
 	return logo + "\n\n" + greeting + "\n\n" +
 		styleTitle.Render("Sedan sist") + "\n" + strings.Join(news, "\n") + "\n\n" + menuText
+}
+
+// chatRoom är hur många rader chattrutan får med den lilla logotypen.
+func (m *menu) chatRoom(greeting, menuText string) int {
+	other := 0
+	if news := m.newsLines(false); len(news) > 0 {
+		other = len(news) + 2
+	}
+	// Rubrik, hälsning, ruta och meny, med en tomrad mellan varje.
+	return m.env.bodyHeight() - 1 - lipgloss.Height(greeting) - lipgloss.Height(menuText) - other - 3 - 2
 }
 
 // viewWithChat är huvudmenyn med chattrutan. Ryms inte rutan med minst

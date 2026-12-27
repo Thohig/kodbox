@@ -232,6 +232,7 @@ func TestMenuBoxes(t *testing.T) {
 	tm.never("…") // inget i rutorna är kapat
 	tm.press("i")
 	tm.expect("Igång")
+	tm.press("\x1b[6~")
 	tm.expect("Hitta i projektet")
 	tm.show("Info")
 	tm.press("\x1b")

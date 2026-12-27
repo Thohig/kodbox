@@ -88,3 +88,12 @@ enabled = false
 [ormtornet]
 # server = "https://example.org/ormtornet"
 # origin = "ssh://kodbox"
+
+# Väderrutan på huvudmenyn, med prognosen från SMHI:s öppna data.
+# Avstängd som standard. Kodbox hämtar den högst en gång i halvtimmen för
+# alla tillsammans, och skickar bara koordinaterna.
+[weather]
+enabled = false
+# place     = "Göteborg"
+# latitude  = 57.71
+# longitude = 11.97

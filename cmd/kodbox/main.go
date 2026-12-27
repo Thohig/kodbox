@@ -31,6 +31,7 @@ import (
 	"kodbox/internal/sshd"
 	"kodbox/internal/store"
 	"kodbox/internal/vault"
+	"kodbox/internal/weather"
 )
 
 const usage = `Användning: kodbox [-config fil] <kommando>
@@ -265,6 +266,9 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		if srv.Tower, err = ormtornet.New(o.Server, o.OriginURL()); err != nil {
 			return nil, err
 		}
+	}
+	if w := cfg.Weather; w.Enabled {
+		srv.Weather = weather.New(w.API, w.Place, w.Latitude, w.Longitude, log)
 	}
 	return srv, nil
 }

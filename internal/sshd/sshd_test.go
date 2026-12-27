@@ -33,6 +33,7 @@ import (
 	"kodbox/internal/repo"
 	"kodbox/internal/store"
 	"kodbox/internal/vault"
+	"kodbox/internal/weather"
 )
 
 // bbs är en riktig server på en ledig port, som testerna ringer upp med
@@ -156,6 +157,9 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 				t.Fatal(err)
 			}
 			srv.Tower.RetryWait = 50 * time.Millisecond
+		}
+		if w := cfg.Weather; w.Enabled {
+			srv.Weather = weather.New(w.API, w.Place, w.Latitude, w.Longitude, log)
 		}
 		return srv
 	}

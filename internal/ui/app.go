@@ -32,6 +32,7 @@ import (
 	"kodbox/internal/ormtornet"
 	"kodbox/internal/repo"
 	"kodbox/internal/sysinfo"
+	"kodbox/internal/weather"
 )
 
 // Deps är det som är gemensamt för alla anslutningar.
@@ -50,6 +51,7 @@ type Deps struct {
 	Files           *filestore.Store    // nil = filarkivet är inte påslaget på servern
 	FileLimits      config.Files        // filarkivets gränser, för att visa dem
 	Tower           *ormtornet.Client   // nil = spelet Ormtornet är inte påslaget på servern
+	Weather         *weather.Client     // nil = väderrutan är inte påslagen på servern
 	Host            string              // serverns adress, för att visa hur man klonar
 	MaxProjectBytes int64               // gränsen för ett projekts storlek, 0 = ingen
 	Server          func() sysinfo.Info // uppgifter om servern, nil = visas inte
