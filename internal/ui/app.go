@@ -20,6 +20,7 @@ import (
 
 	"kodbox/internal/config"
 	"kodbox/internal/core"
+	"kodbox/internal/edit"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/repo"
@@ -33,6 +34,7 @@ type Deps struct {
 	Limits   config.Limits
 	CodeRate *limits.Rate // kodförsök per IP
 
+	Docs   *edit.Rooms         // dokument som är öppna i editorn
 	Repos  *repo.Store         // projektens Git-arkiv
 	Host   string              // serverns adress, för att visa hur man klonar
 	Server func() sysinfo.Info // uppgifter om servern, nil = visas inte
@@ -69,6 +71,7 @@ type Position struct {
 	Project int64  `json:"project,omitempty"` // projektskärmarna: vilket projekt
 	Rev     string `json:"rev,omitempty"`     // filer och historik: gren eller commit
 	Path    string `json:"path,omitempty"`    // filer: mapp eller fil
+	Col     int    `json:"col,omitempty"`     // editorn: markörens kolumn (raden står i Offset)
 }
 
 // KickMsg skickas utifrån när linjen ska brytas.
@@ -160,6 +163,8 @@ func resume(e *env, saved []byte) screen {
 		return newProject(e, pos.Project)
 	case "files":
 		return resumeFiles(e, pos)
+	case "edit":
+		return resumeEditor(e, pos)
 	case "history":
 		return resumeHistory(e, pos)
 	case "keys":

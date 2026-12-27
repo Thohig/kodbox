@@ -19,6 +19,7 @@ import (
 
 	"kodbox/internal/config"
 	"kodbox/internal/core"
+	"kodbox/internal/edit"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
@@ -91,16 +92,18 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			t.Fatal(err)
 		}
 		b.repos = repos
+		docs := edit.NewRooms(cfg.DraftsDir())
+		t.Cleanup(docs.Close)
 		b.hub = hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
 		b.core = core.New(db, core.Options{
 			Notifier:           b.hub,
 			ChatRate:           limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),
 			ChatMaxLength:      cfg.Limits.ChatMaxLength,
-			Repos:              repos,
+			Repos:              line.ProjectFiles{Store: repos, Docs: docs},
 			ProjectsPerAccount: cfg.Limits.ProjectsPerAccount,
 			MembersPerProject:  cfg.Limits.ProjectMembers,
 		})
-		return line.New(cfg, b.core, b.hub, repos, log)
+		return line.New(cfg, b.core, b.hub, repos, docs, log)
 	}
 
 	var handle Handler

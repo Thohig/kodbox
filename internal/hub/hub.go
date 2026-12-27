@@ -38,6 +38,23 @@ type (
 	}
 )
 
+// DocChanged säger till en session att dokumentet den redigerar har
+// ändrats av någon annan. Själva ändringen finns i dokumentet.
+type DocChanged struct{}
+
+// Nudge lägger en påminnelse i sessionens kö utan att vänta. Som utkast
+// i chatten får den tappas bort: en session som ligger efter får ingen,
+// och ritar om nästa gång något annat händer.
+func (h *Hub) Nudge(c *Client, event any) {
+	if c == nil || len(c.Events) > queueSize-draftRoom {
+		return
+	}
+	select {
+	case c.Events <- event:
+	default:
+	}
+}
+
 var (
 	ErrFull            = errors.New("alla linjer är upptagna, försök igen om en stund")
 	ErrTooManySessions = errors.New("du är redan inne från för många enheter")

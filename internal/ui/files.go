@@ -3,9 +3,12 @@ package ui
 import (
 	"errors"
 	"path"
+	"sort"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
@@ -26,6 +29,12 @@ type files struct {
 	entries  []repo.Entry
 	selected int
 	message  string
+	notice   string          // ett besked som inte hindrar att filerna visas
+	drafts   map[string]bool // filer på grenen med osparade ändringar i editorn
+	writer   bool            // användaren får ändra i projektet
+	naming   bool            // skriver namnet på en ny fil
+	empty    bool            // arkivet har ingen kod än
+	input    textinput.Model
 
 	// När en fil är öppen:
 	file  string // sökvägen, tom när en mapp visas
@@ -71,12 +80,16 @@ func (f *files) access() bool {
 		f.message, f.entries, f.file = "Projektet finns inte, eller så är du inte längre med i det.", nil, ""
 		return false
 	}
-	f.p = p
+	f.p, f.writer = p, p.Role.CanWrite()
 	f.branches, _ = f.env.deps.Repos.Branches(p.ID)
 	if len(f.branches) == 0 {
-		f.message, f.entries, f.file = "Arkivet är tomt. Skicka dit kod med git push.", nil, ""
+		// I ett tomt arkiv finns bara det som håller på att skrivas.
+		f.rev, f.file = repo.DefaultBranch, ""
+		f.loadDrafts()
+		f.empty = true
 		return false
 	}
+	f.empty = false
 	found := false
 	for _, b := range f.branches {
 		found = found || b == f.rev
@@ -84,6 +97,7 @@ func (f *files) access() bool {
 	if !found {
 		f.rev = f.branches[0]
 	}
+	f.loadDrafts()
 	return true
 }
 
@@ -91,19 +105,26 @@ func (f *files) access() bool {
 // vald i en mapp, till exempel den man just kom ifrån.
 func (f *files) open(name, selectName string) {
 	f.message = ""
-	if !f.access() {
+	hasCode := f.access()
+	if f.message != "" {
 		return
 	}
 	name = strings.Trim(path.Clean("/"+name), "/")
 	repos := f.env.deps.Repos
-	entries, err := repos.Tree(f.p.ID, f.rev, name)
-	if err == nil {
-		f.dir, f.entries, f.file, f.selected = name, entries, "", 0
-		for i, e := range entries {
-			if e.Name == selectName {
-				f.selected = i
-			}
-		}
+	var entries []repo.Entry
+	err := repo.ErrNotFound
+	if hasCode {
+		entries, err = repos.Tree(f.p.ID, f.rev, name)
+	}
+	if err != nil && !hasCode && !f.draftDir(name) {
+		name = "" // i ett tomt arkiv finns bara mapparna med utkast
+	}
+	// En mapp i arkivet, eller en som bara finns för att ett utkast
+	// ligger i den.
+	if err == nil || f.draftDir(name) {
+		f.dir, f.file, f.selected = name, "", 0
+		f.entries = f.withDrafts(entries)
+		f.selectName(selectName)
 		return
 	}
 	file, err := repos.File(f.p.ID, f.rev, name)
@@ -124,6 +145,88 @@ func (f *files) open(name, selectName string) {
 	f.file = name
 }
 
+// loadDrafts hämtar vilka filer på grenen som har osparade ändringar.
+func (f *files) loadDrafts() {
+	f.drafts = map[string]bool{}
+	if f.env.deps.Docs == nil {
+		return
+	}
+	rev := f.rev
+	if rev == "" {
+		rev = repo.DefaultBranch
+	}
+	for _, key := range f.env.deps.Docs.Drafts(f.p.ID) {
+		if key.Branch == rev {
+			f.drafts[key.Path] = true
+		}
+	}
+}
+
+// draftDir säger om det ligger ett utkast i mappen eller under den.
+func (f *files) draftDir(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	for name := range f.drafts {
+		if strings.HasPrefix(name, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// withDrafts lägger till nya filer som bara finns som utkast, och
+// mapparna de ligger i, så att de går att hitta igen.
+func (f *files) withDrafts(entries []repo.Entry) []repo.Entry {
+	have := map[string]bool{}
+	for _, e := range entries {
+		have[e.Name] = true
+	}
+	for name := range f.drafts {
+		rest, ok := strings.CutPrefix(name, f.dirPrefix())
+		if !ok {
+			continue
+		}
+		first, _, deeper := strings.Cut(rest, "/")
+		if !have[first] {
+			entries = append(entries, repo.Entry{Name: first, Dir: deeper})
+			have[first] = true
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].Dir != entries[j].Dir {
+			return entries[i].Dir
+		}
+		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+	})
+	return entries
+}
+
+func (f *files) dirPrefix() string {
+	if f.dir == "" {
+		return ""
+	}
+	return f.dir + "/"
+}
+
+// inArchive säger om filen eller mappen finns i arkivet på grenen.
+func (f *files) inArchive(name string) bool {
+	if _, err := f.env.deps.Repos.Tree(f.p.ID, f.rev, name); err == nil {
+		return true
+	}
+	_, err := f.env.deps.Repos.File(f.p.ID, f.rev, name)
+	return err == nil || errors.Is(err, repo.ErrTooLarge)
+}
+
+// selectName ställer markeringen på filen med det namnet.
+func (f *files) selectName(name string) {
+	for i, e := range f.entries {
+		if e.Name == name {
+			f.selected = i
+		}
+	}
+}
+
 func (f *files) title() string {
 	where := f.dir
 	if f.file != "" {
@@ -142,14 +245,25 @@ func (f *files) hints() string {
 		}
 		return hintLine(hint("↑↓ PgUp/PgDn", "bläddra"), hint("←→", "sidled"), hint("Esc", "tillbaka"))
 	}
+	if f.naming {
+		return hintLine(hint("Enter", "skapa"), hint("Esc", "avbryt"))
+	}
 	hints := []string{hint("↑↓", "välj"), hint("Enter", "öppna")}
+	if f.writer {
+		hints = append(hints, hint("E", "redigera"), hint("N", "ny fil"))
+	}
 	if len(f.branches) > 1 {
 		hints = append(hints, hint("G", "gren"))
 	}
 	return hintLine(append(hints, hint("Esc", "upp"))...)
 }
 
-func (f *files) rows() int { return max(f.env.bodyHeight()-2, 1) }
+func (f *files) rows() int {
+	if f.naming || f.notice != "" {
+		return max(f.env.bodyHeight()-6, 1)
+	}
+	return max(f.env.bodyHeight()-2, 1)
+}
 
 func (f *files) update(msg tea.Msg) (screen, tea.Cmd) {
 	if _, ok := msg.(hub.ChannelsChanged); ok {
@@ -160,17 +274,54 @@ func (f *files) update(msg tea.Msg) (screen, tea.Cmd) {
 	if !ok {
 		return f, nil
 	}
-	id := f.p.ID
+	id, rev := f.p.ID, f.rev
 	back := goTo(func(e *env) *project { return newProject(e, id) })
+	edit := func(name string) tea.Cmd {
+		return goTo(func(e *env) screen { return openEditor(e, id, rev, name) })
+	}
+	f.notice = ""
+	if f.naming {
+		switch key.String() {
+		case "esc":
+			f.naming = false
+		case "enter":
+			f.naming = false
+			name, err := repo.CleanFilePath(path.Join(f.dir, strings.TrimSpace(f.input.Value())))
+			if err != nil {
+				f.notice = "Det går inte att ha en fil som heter så."
+				return f, nil
+			}
+			return f, edit(name)
+		default:
+			var cmd tea.Cmd
+			f.input, cmd = f.input.Update(msg)
+			return f, cmd
+		}
+		return f, nil
+	}
 	if f.file != "" {
-		if key.String() == "esc" || key.String() == "q" || key.String() == "backspace" {
+		switch key.String() {
+		case "esc", "q", "backspace":
 			f.open(f.dir, path.Base(f.file))
 			return f, nil
+		case "e", "E":
+			if f.writer {
+				return f, edit(f.file)
+			}
 		}
 		f.pager.update(key, f.rows())
 		return f, nil
 	}
 	switch strings.ToLower(key.String()) {
+	case "n":
+		if f.writer && f.message == "" {
+			f.naming = true
+			f.input = newInput("Ny fil: "+f.dirPrefix(), 100)
+		}
+	case "e":
+		if f.writer && len(f.entries) > 0 && !f.entries[f.selected].Dir {
+			return f, edit(path.Join(f.dir, f.entries[f.selected].Name))
+		}
 	case "esc", "backspace", "left":
 		if f.dir == "" || len(f.entries) == 0 && f.message != "" {
 			return f, back
@@ -194,7 +345,15 @@ func (f *files) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 	case "enter", "right":
 		if len(f.entries) > 0 {
-			f.open(path.Join(f.dir, f.entries[f.selected].Name), "")
+			name := path.Join(f.dir, f.entries[f.selected].Name)
+			if !f.entries[f.selected].Dir && !f.inArchive(name) {
+				// Filen finns bara som utkast, så den öppnas i editorn.
+				if f.writer {
+					return f, edit(name)
+				}
+				return f, nil
+			}
+			f.open(name, "")
 		}
 	}
 	return f, nil
@@ -217,9 +376,16 @@ func (f *files) view() string {
 	}
 	var b strings.Builder
 	b.WriteString(header + "\n\n")
-	if len(f.entries) == 0 {
-		b.WriteString(styleDim.Render("Mappen är tom."))
+	switch {
+	case len(f.entries) > 0:
+	case f.empty && f.writer:
+		b.WriteString(styleDim.Render(wrap("Arkivet är tomt. Tryck N för att skriva den första filen här, eller skicka dit kod med git push.", e.width)) + "\n")
+	case f.empty:
+		b.WriteString(styleDim.Render(wrap("Arkivet är tomt.", e.width)) + "\n")
+	default:
+		b.WriteString(styleDim.Render("Mappen är tom.") + "\n")
 	}
+
 	start, end := window(len(f.entries), f.selected, f.rows())
 	for i := start; i < end; i++ {
 		entry := f.entries[i]
@@ -230,14 +396,31 @@ func (f *files) view() string {
 		} else {
 			size = "  " + sysinfo.Size(uint64(entry.Size))
 		}
+		if !entry.Dir && f.drafts[path.Join(f.dir, entry.Name)] {
+			size = "  " + styleKey.Render("osparat i editorn")
+		}
 		switch {
 		case i == f.selected:
-			b.WriteString(styleKey.Render("› ") + styleBold.Render(name) + styleDim.Render(size) + "\n")
+			b.WriteString(styleKey.Render("› ") + styleBold.Render(name) + sizeStyle(size) + "\n")
 		case entry.Dir:
 			b.WriteString("  " + styleTitle.Render(name) + "\n")
 		default:
-			b.WriteString("  " + name + styleDim.Render(size) + "\n")
+			b.WriteString("  " + name + sizeStyle(size) + "\n")
 		}
 	}
+	if f.naming {
+		f.input.SetWidth(max(e.width-lipgloss.Width(f.input.Prompt)-2, 5))
+		b.WriteString("\n" + f.input.View() + "\n" + styleDim.Render(wrap("Skriv mappar med snedstreck, till exempel cmd/hej/main.go.", e.width)))
+	} else if f.notice != "" {
+		b.WriteString("\n" + styleError.Render(wrap(f.notice, e.width)))
+	}
 	return b.String()
+}
+
+// sizeStyle gör storleken grå, men låter en redan färgad text vara.
+func sizeStyle(size string) string {
+	if strings.Contains(size, "\x1b") {
+		return size
+	}
+	return styleDim.Render(size)
 }

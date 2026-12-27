@@ -388,6 +388,9 @@ func eventLine(ev core.ProjectEvent) string {
 		commits = "1 commit"
 	}
 	text := fmt.Sprintf("%s skickade %s till %s", styleBold.Render(ev.Author), commits, ev.Ref)
+	if ev.Kind == "edit" {
+		text = fmt.Sprintf("%s sparade i %s", styleBold.Render(ev.Author), ev.Ref)
+	}
 	if ev.Summary != "" {
 		text += styleDim.Render(": ") + ev.Summary
 	}

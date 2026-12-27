@@ -21,6 +21,7 @@ import (
 
 	"kodbox/internal/config"
 	"kodbox/internal/core"
+	"kodbox/internal/edit"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/repo"
@@ -56,6 +57,7 @@ type Server struct {
 	log  *slog.Logger
 
 	repos  *repo.Store
+	docs   *edit.Rooms
 	server *sysinfo.Reader
 
 	guestsTotal *limits.Slots // gäster på kodskärmen totalt
@@ -72,14 +74,14 @@ type Server struct {
 	closing  bool
 }
 
-func New(cfg config.Config, c *core.Core, h *hub.Hub, repos *repo.Store, log *slog.Logger) *Server {
+func New(cfg config.Config, c *core.Core, h *hub.Hub, repos *repo.Store, docs *edit.Rooms, log *slog.Logger) *Server {
 	l := cfg.Limits
 	stopping, stop := context.WithCancel(context.Background())
 	return &Server{
 		gitPerAccount: limits.NewSlots(2), gitTotal: limits.NewSlots(8),
 		stopping: stopping, stop: stop,
 		cfg: cfg, core: c, hub: h, log: log,
-		repos: repos, server: sysinfo.NewReader(cfg.DataDir),
+		repos: repos, server: sysinfo.NewReader(cfg.DataDir), docs: docs,
 		guestsTotal: limits.NewSlots(l.GuestsTotal),
 		guestsPerIP: limits.NewSlots(l.GuestsPerIP),
 		codeRate:    limits.NewRate(l.CodeAttemptsPerIPPerHour, time.Hour),
@@ -156,7 +158,7 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 
 func (s *Server) deps() ui.Deps {
 	return ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate,
-		Repos: s.repos, Host: s.cfg.Host, Server: s.server.Get}
+		Repos: s.repos, Docs: s.docs, Host: s.cfg.Host, Server: s.server.Get}
 }
 
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar
@@ -175,6 +177,9 @@ func (s *Server) Shutdown(ctx context.Context) {
 		left := len(s.sessions)
 		s.mu.Unlock()
 		if left == 0 || ctx.Err() != nil {
+			// Alla har lämnat sina dokument. Det som inte är sparat
+			// skrivs som utkast och finns kvar efter omstarten.
+			s.docs.Close()
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -191,4 +196,16 @@ func capitalize(s string) string {
 	}
 	r[0] = unicode.ToUpper(r[0])
 	return string(r)
+}
+
+// ProjectFiles är det som ligger på disk för ett projekt: Git-arkivet
+// och editorns utkast. Tas projektet bort försvinner båda.
+type ProjectFiles struct {
+	*repo.Store
+	Docs *edit.Rooms
+}
+
+func (p ProjectFiles) Delete(projectID int64) error {
+	p.Docs.DropProject(projectID)
+	return p.Store.Delete(projectID)
 }

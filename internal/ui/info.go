@@ -17,6 +17,7 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Gemensam editor", "Redigera filer i projekten tillsammans: alla ser samma text och varandras markörer. Tryck E på en fil eller N för en ny. Ctrl+S sparar som en commit."},
 	{"2026-12-27", "Projekt med Git", "Projekt med eget Git-arkiv, medlemmar och kanal. Bläddra i filer och historik, och hämta och skicka kod med git över samma SSH-nyckel."},
 	{"2026-12-27", "Funktioner per medlem", "Sysop väljer vilka funktioner varje medlem har: projekt, och senare GitHub och e-post."},
 	{"2026-12-27", "Samma skärm vid omstart", "När Kodbox uppdateras kommer du tillbaka dit du var, med din halvskrivna rad kvar."},

@@ -18,6 +18,7 @@ import (
 
 	"kodbox/internal/config"
 	"kodbox/internal/core"
+	"kodbox/internal/edit"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
@@ -189,16 +190,17 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 	if err != nil {
 		return nil, err
 	}
+	docs := edit.NewRooms(cfg.DraftsDir())
 	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
 	app := core.New(db, core.Options{
 		Notifier:           h,
 		ChatRate:           limits.NewRate(l.ChatMessages, l.ChatWindow()),
 		ChatMaxLength:      l.ChatMaxLength,
-		Repos:              repos,
+		Repos:              line.ProjectFiles{Store: repos, Docs: docs},
 		ProjectsPerAccount: l.ProjectsPerAccount,
 		MembersPerProject:  l.ProjectMembers,
 	})
-	return line.New(cfg, app, h, repos, log), nil
+	return line.New(cfg, app, h, repos, docs, log), nil
 }
 
 // onSignal kör stop vid Ctrl+C eller SIGTERM, med fem sekunder på sig.

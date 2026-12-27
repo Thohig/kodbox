@@ -468,6 +468,25 @@ func scanEvents(rows *sql.Rows) ([]ProjectEvent, error) {
 // RecordPush antecknar att aktören har skickat commits till en gren, och
 // säger till projektets medlemmar. Kräver skrivrätt.
 func (c *Core) RecordPush(actorID, projectID int64, ref string, commits int, summary string) (ProjectEvent, error) {
+	return c.recordEvent(actorID, projectID, "push", ref, commits, summary)
+}
+
+// RecordEdit antecknar att aktören har sparat en ändring från editorn.
+// Kräver skrivrätt.
+func (c *Core) RecordEdit(actorID, projectID int64, ref, summary string) (ProjectEvent, error) {
+	return c.recordEvent(actorID, projectID, "edit", ref, 1, summary)
+}
+
+// ProjectWriter kontrollerar att aktören får ändra projektets kod.
+func (c *Core) ProjectWriter(actorID, projectID int64) (Account, Project, error) {
+	a, p, err := c.member(c.db, actorID, projectID)
+	if err == nil && !p.Role.CanWrite() {
+		err = ErrReadOnly
+	}
+	return a, p, err
+}
+
+func (c *Core) recordEvent(actorID, projectID int64, kind, ref string, commits int, summary string) (ProjectEvent, error) {
 	var e ProjectEvent
 	var audience []int64
 	err := c.inTx(func(tx *sql.Tx) error {
@@ -479,7 +498,7 @@ func (c *Core) RecordPush(actorID, projectID int64, ref string, commits int, sum
 			return ErrReadOnly
 		}
 		now := c.unix()
-		e = ProjectEvent{ProjectID: p.ID, Project: p.Name, AccountID: actorID, Author: actor.Name, Kind: "push",
+		e = ProjectEvent{ProjectID: p.ID, Project: p.Name, AccountID: actorID, Author: actor.Name, Kind: kind,
 			Ref: sanitize.Line(ref), Commits: commits, Summary: sanitize.Line(summary), At: time.Unix(now, 0)}
 		res, err := tx.Exec(`INSERT INTO project_events (project_id, account_id, kind, ref, commits, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			e.ProjectID, e.AccountID, e.Kind, e.Ref, e.Commits, e.Summary, now)

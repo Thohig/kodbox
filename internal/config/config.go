@@ -150,6 +150,9 @@ func (c Config) Location() *time.Location {
 // ProjectsDir är där projektens Git-arkiv ligger.
 func (c Config) ProjectsDir() string { return filepath.Join(c.DataDir, "projects") }
 
+// DraftsDir är där editorns osparade ändringar ligger.
+func (c Config) DraftsDir() string { return filepath.Join(c.DataDir, "drafts") }
+
 // SocketPath är där växeln och programmet bakom den möts.
 func (c Config) SocketPath() string {
 	if c.Socket != "" {
