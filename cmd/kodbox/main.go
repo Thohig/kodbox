@@ -33,6 +33,7 @@ Kommandon:
   backend                     starta Kodbox bakom växeln
   sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
   invite                      skapa en inbjudningskod
+  example <ägare>             skapa exempelprojektet hello-world
   migrate                     kör databasmigreringar och visa version
   backup [fil]                skriv en kopia av databasen
 `
@@ -77,6 +78,14 @@ func run(configPath string, args []string) error {
 	}
 	app := core.New(db, core.Options{})
 	switch args[0] {
+	case "example":
+		repos, err := repo.New(cfg.ProjectsDir())
+		if err != nil {
+			return err
+		}
+		l := cfg.Limits
+		withRepos := core.New(db, core.Options{Repos: repos, ProjectsPerAccount: l.ProjectsPerAccount, MembersPerProject: l.ProjectMembers})
+		return cmdExample(cfg, withRepos, repos, args[1:])
 	case "sysop":
 		return cmdSysop(app, args[1:])
 	case "invite":

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // run kör git i dir och ger det som skrevs ut.
@@ -176,5 +177,38 @@ func TestNewCommits(t *testing.T) {
 	cmd.Dir = work
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("en tvingad push gick igenom:\n%s", out)
+	}
+}
+
+func TestSeed(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(7); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"README.md": "# Hej\n", "hello.go": "package main\n"}
+	if err := s.Seed(7, files, "Kodbox", "Hello, world!\n", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", s.Path(7), "fsck", "--strict").CombinedOutput(); err != nil {
+		t.Fatalf("git fsck: %v\n%s", err, out)
+	}
+	entries, err := s.Tree(7, "main", "")
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("filer: %+v, %v", entries, err)
+	}
+	if f, err := s.File(7, "main", "hello.go"); err != nil || f.Text != "package main\n" {
+		t.Fatalf("hello.go: %+v, %v", f, err)
+	}
+	if log, _ := s.Log(7, "main", 0, 5); len(log) != 1 || log[0].Subject != "Hello, world!" {
+		t.Fatalf("historik: %+v", log)
+	}
+	if err := s.Seed(7, files, "Kodbox", "igen", time.Now()); err == nil {
+		t.Fatal("Seed skrev över ett arkiv som inte var tomt")
+	}
+	if err := s.Seed(8, map[string]string{"../x": ""}, "Kodbox", "x", time.Now()); err == nil {
+		t.Fatal("Seed godkände ett filnamn med sökväg")
 	}
 }

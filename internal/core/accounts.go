@@ -261,3 +261,31 @@ func (c *Core) SetHideTyping(actorID int64, hide bool) (Account, error) {
 	a.HideTyping = hide
 	return a, nil
 }
+
+// AccountFromServer slår upp ett konto efter namn. Den är till för
+// kommandon som körs på servern, där det inte finns någon inloggad.
+func (c *Core) AccountFromServer(name string) (Account, error) {
+	_, key, err := CleanName(name)
+	if err != nil {
+		return Account{}, ErrNotFound
+	}
+	return scanAccount(c.db.QueryRow(`SELECT `+accountColumns+` FROM accounts WHERE name_key = ?`, key))
+}
+
+// AccountNamesFromServer ger namnen på alla konton som inte är avstängda.
+func (c *Core) AccountNamesFromServer() ([]string, error) {
+	rows, err := c.db.Query(`SELECT name FROM accounts WHERE disabled_at IS NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
