@@ -267,3 +267,52 @@ func TestDoing(t *testing.T) {
 		t.Fatalf("en ändring gav %v", events)
 	}
 }
+
+// TestArrived: de andra får veta när någon ringer upp, men inte för en
+// enhet till, en linje som glappar eller alla som kommer tillbaka efter
+// en omstart.
+func TestArrived(t *testing.T) {
+	h := New(10, 5)
+	arrived := func(c *Client) (names []string) {
+		for _, e := range drain(c) {
+			if a, ok := e.(Arrived); ok {
+				names = append(names, a.Name)
+			}
+		}
+		return names
+	}
+	first := join(t, h, åsa, "a1")
+	join(t, h, åsa, "a2")
+	b := join(t, h, bo, "b1")
+	if got := arrived(first); len(got) != 1 || got[0] != "Bo" {
+		t.Fatalf("Åsa fick %v", got)
+	}
+	if got := arrived(b); len(got) != 0 {
+		t.Fatalf("Bo fick veta att han själv kom: %v", got)
+	}
+	join(t, h, bo, "b2")
+	h.Leave(b)
+	join(t, h, bo, "b3")
+	if got := arrived(first); len(got) != 0 {
+		t.Fatalf("en enhet till: %v", got)
+	}
+	cia := core.Account{ID: 3, Name: "Cia"}
+	h.Leave(join(t, h, cia, "c1"))
+	arrived(first)
+	h.Leave(join(t, h, cia, "c1"))
+	if got := arrived(first); len(got) != 0 {
+		t.Fatalf("genast tillbaka: %v", got)
+	}
+	h.mu.Lock()
+	h.left[cia.ID] = time.Now().Add(-2 * returnTime)
+	h.mu.Unlock()
+	h.Leave(join(t, h, cia, "c1"))
+	if got := arrived(first); len(got) != 1 {
+		t.Fatalf("tillbaka efter en stund: %v", got)
+	}
+	h.Quiet(time.Minute)
+	join(t, h, core.Account{ID: 4, Name: "Dan"}, "d1")
+	if got := arrived(first); len(got) != 0 {
+		t.Fatalf("efter en omstart: %v", got)
+	}
+}

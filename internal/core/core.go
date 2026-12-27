@@ -30,6 +30,9 @@ type Account struct {
 	// HideTyping: andra ser inte vad kontot skriver i chatten förrän
 	// raden är skickad.
 	HideTyping bool
+
+	// Chime: terminalen ger en signal när någon annan ringer upp.
+	Chime bool
 }
 
 func (a Account) IsSysop() bool { return a.Role == RoleSysop }
@@ -146,12 +149,12 @@ func (c *Core) inTx(fn func(tx *sql.Tx) error) error {
 
 func (c *Core) unix() int64 { return c.now().Unix() }
 
-const accountColumns = `id, name, role, disabled_at IS NOT NULL, created_at, hide_typing`
+const accountColumns = `id, name, role, disabled_at IS NOT NULL, created_at, hide_typing, chime`
 
 func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
 	var created int64
-	err := row.Scan(&a.ID, &a.Name, &a.Role, &a.Disabled, &created, &a.HideTyping)
+	err := row.Scan(&a.ID, &a.Name, &a.Role, &a.Disabled, &created, &a.HideTyping, &a.Chime)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}

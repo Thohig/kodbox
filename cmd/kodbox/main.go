@@ -234,6 +234,7 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 	}
 	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
 	h.WatchIdle(l.AwayAfter())
+	h.Quiet(15 * time.Second) // linjerna som växeln har hållit kommer tillbaka nu
 	app := core.New(db, core.Options{
 		Notifier:           h,
 		ChatRate:           limits.NewRate(l.ChatMessages, l.ChatWindow()),

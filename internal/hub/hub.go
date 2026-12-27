@@ -22,6 +22,10 @@ type (
 	Posted          struct{ core.Message }
 	Deleted         struct{ core.Message }
 	PresenceChanged struct{}
+	Arrived         struct { // någon har ringt upp, och var inte redan inne
+		AccountID int64
+		Name      string
+	}
 	ChannelsChanged struct{} // kanaler, projekt eller medlemskap har ändrats
 	AccountChanged  struct{} // det egna kontots funktioner har ändrats
 	ProjectActivity struct{ core.ProjectEvent }
@@ -45,7 +49,9 @@ type DocChanged struct{}
 // Nudge lägger en påminnelse i sessionens kö utan att vänta. Som utkast
 // i chatten får den tappas bort: en session som ligger efter får ingen,
 // och ritar om nästa gång något annat händer.
-func (h *Hub) Nudge(c *Client, event any) {
+func (h *Hub) Nudge(c *Client, event any) { h.nudgeLocked(c, event) }
+
+func (*Hub) nudgeLocked(c *Client, event any) {
 	if c == nil || len(c.Events) > queueSize-draftRoom {
 		return
 	}
@@ -116,10 +122,44 @@ type Hub struct {
 	maxPerAccount int
 	awayAfter     time.Duration // 0 = ingen blir borta av sig själv
 	watch         sync.Once
+
+	quietUntil time.Time           // fram till dess berättas inte att någon ringer upp
+	left       map[int64]time.Time // när konton som inte är inne lade på
 }
 
 func New(maxTotal, maxPerAccount int) *Hub {
-	return &Hub{clients: map[*Client]struct{}{}, maxTotal: maxTotal, maxPerAccount: maxPerAccount}
+	return &Hub{clients: map[*Client]struct{}{}, left: map[int64]time.Time{}, maxTotal: maxTotal, maxPerAccount: maxPerAccount}
+}
+
+// returnTime är hur länge den som lägger på kan ringa upp igen utan att
+// det räknas som att någon kommer. En linje som glappar ska inte plinga.
+const returnTime = time.Minute
+
+// Quiet gör att det inte berättas att någon ringer upp på ett tag. Efter
+// en omstart kommer alla linjer tillbaka på en gång, och ingen av dem är
+// någon som just har kommit.
+func (h *Hub) Quiet(d time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.quietUntil = time.Now().Add(d)
+}
+
+// arrivedLocked berättar för de andra att kontot har ringt upp.
+func (h *Hub) arrivedLocked(a core.Account) {
+	now := time.Now()
+	for id, at := range h.left {
+		if now.Sub(at) >= returnTime {
+			delete(h.left, id)
+		}
+	}
+	if _, back := h.left[a.ID]; back || now.Before(h.quietUntil) {
+		return
+	}
+	for c := range h.clients {
+		if c.AccountID != a.ID {
+			h.nudgeLocked(c, Arrived{a.ID, a.Name})
+		}
+	}
 }
 
 // Join registrerar en ny session för kontot, om gränserna tillåter det.
@@ -152,6 +192,9 @@ func (h *Hub) Join(a core.Account, fingerprint string) (*Client, error) {
 	}
 	h.clients[c] = struct{}{}
 	h.broadcastLocked(PresenceChanged{})
+	if sessions == 0 {
+		h.arrivedLocked(a)
+	}
 	return c, nil
 }
 
@@ -162,6 +205,12 @@ func (h *Hub) Leave(c *Client) {
 		return
 	}
 	delete(h.clients, c)
+	h.left[c.AccountID] = time.Now()
+	for other := range h.clients {
+		if other.AccountID == c.AccountID {
+			delete(h.left, c.AccountID)
+		}
+	}
 	h.broadcastLocked(PresenceChanged{})
 }
 

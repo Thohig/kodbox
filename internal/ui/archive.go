@@ -30,6 +30,7 @@ const (
 	archiveAreaName                    // ny area: namnet
 	archiveAreaText                    // ny area: beskrivningen
 	archiveSearch                      // skriva sökordet
+	archiveMount                       // hur man monterar arkivet som en disk
 )
 
 // Vad listan med filer visar.
@@ -242,6 +243,8 @@ func (a *archive) title() string {
 		return "Filarkiv · Ny area"
 	case archiveSearch:
 		return "Filarkiv · Sök"
+	case archiveMount:
+		return "Filarkiv · Som en disk"
 	case archiveFiles:
 		switch a.kind {
 		case listSearch:
@@ -258,7 +261,7 @@ func (a *archive) hints() string {
 	e := a.env
 	switch a.mode {
 	case archiveAreas:
-		hints := []string{hint("Enter", "öppna"), hint("S", "nytt"), hint("/", "sök")}
+		hints := []string{hint("Enter", "öppna"), hint("S", "nytt"), hint("/", "sök"), hint("M", "som disk")}
 		if e.account.IsSysop() {
 			hints = append(hints, hint("N", "ny area"), hint("T", "ta bort"))
 		}
@@ -277,7 +280,7 @@ func (a *archive) hints() string {
 			hints = append(hints, hint("C", "till containern"))
 		}
 		return hintLine(append(hints, hint("Esc", "tillbaka"))...)
-	case archiveRead:
+	case archiveRead, archiveMount:
 		return hintLine(hint("↑↓", "bläddra"), hint("Esc", "tillbaka"))
 	case archiveDescribe:
 		return hintLine(hint("Ctrl+S", "spara"), hint("Esc", "avbryt"))
@@ -325,6 +328,13 @@ func (a *archive) update(msg tea.Msg) (screen, tea.Cmd) {
 			a.pager.update(key, a.env.bodyHeight()-1)
 		}
 		return a, nil
+	case archiveMount:
+		if key.String() == "esc" || key.String() == "q" {
+			a.mode = archiveAreas
+			return a, a.reload()
+		}
+		a.pager.update(key, a.env.bodyHeight()-1)
+		return a, nil
 	case archiveDescribe:
 		return a, a.updateDescribe(key)
 	case archiveConfirm:
@@ -363,6 +373,8 @@ func (a *archive) updateAreas(key tea.KeyPressMsg) tea.Cmd {
 			return a.fail(err)
 		}
 		a.mode, a.kind, a.files, a.fileSel = archiveFiles, listNew, news, 0
+	case "m":
+		a.mode, a.pager = archiveMount, pager{}
 	case "/":
 		a.mode = archiveSearch
 		a.input = newInput("Sök: ", 40)
@@ -595,6 +607,10 @@ func (a *archive) view() string {
 		return a.viewFiles()
 	case archiveRead:
 		rows := e.bodyHeight() - 1
+		return a.pager.view(e.width, rows) + "\n" + a.pager.position(rows)
+	case archiveMount:
+		rows := e.bodyHeight() - 1
+		a.pager.lines = mountGuide(a.host(), e.width)
 		return a.pager.view(e.width, rows) + "\n" + a.pager.position(rows)
 	case archiveDescribe:
 		head := styleDim.Render(wrap("Beskriv "+a.file.Name+": vad det är och hur man använder det.", e.width)) + "\n\n"

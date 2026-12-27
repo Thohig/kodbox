@@ -14,6 +14,8 @@ import (
 type who struct {
 	env    *env
 	online []hub.Presence
+
+	message string
 }
 
 func newWho(e *env) *who {
@@ -22,14 +24,41 @@ func newWho(e *env) *who {
 
 func (w *who) title() string { return "Vilka är inne" }
 
-func (w *who) hints() string { return hintLine(hint("Esc", "tillbaka")) }
+func (w *who) hints() string {
+	what := "slå på pling"
+	if w.env.account.Chime {
+		what = "stäng av pling"
+	}
+	return hintLine(hint("P", what), hint("Esc", "tillbaka"))
+}
+
+// toggleChime slår av eller på signalen när någon ringer upp. När den
+// slås på hörs den en gång, så att man vet om terminalen ger ljud.
+func (w *who) toggleChime() tea.Cmd {
+	account, err := w.env.deps.Core.SetChime(w.env.account.ID, !w.env.account.Chime)
+	if err != nil {
+		var cmd tea.Cmd
+		w.message, cmd = fail(err)
+		return cmd
+	}
+	w.env.account = account
+	if !account.Chime {
+		w.message = "Plinget är avstängt."
+		return nil
+	}
+	w.message = "Det plingar när någon ringer upp. Hördes inget nu är ljudet avstängt i din terminal."
+	return tea.Raw("\a")
+}
 
 func (w *who) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hub.PresenceChanged:
 		w.online = w.env.deps.Hub.Online()
 	case tea.KeyPressMsg:
-		switch msg.String() {
+		w.message = ""
+		switch strings.ToLower(msg.String()) {
+		case "p":
+			return w, w.toggleChime()
 		case "esc", "q", "enter":
 			return w, goTo(newMenu)
 		}
@@ -39,8 +68,13 @@ func (w *who) update(msg tea.Msg) (screen, tea.Cmd) {
 
 func (w *who) view() string {
 	var b strings.Builder
+	message := ""
+	if w.message != "" {
+		message = styleDim.Render(wrap(w.message, w.env.width)) + "\n\n"
+	}
+	b.WriteString(message)
 	fmt.Fprintf(&b, "%s\n\n", styleTitle.Render(fmt.Sprintf("%d inne just nu", len(w.online))))
-	room := max(w.env.bodyHeight()-3, 1)
+	room := max(w.env.bodyHeight()-3-strings.Count(message, "\n"), 1)
 	for i, p := range w.online {
 		if i == room {
 			b.WriteString(styleDim.Render(fmt.Sprintf("  … och %d till", len(w.online)-room)))

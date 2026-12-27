@@ -122,3 +122,45 @@ func TestMenuShowsWhatOthersDo(t *testing.T) {
 	ct.press("l")
 	tm.expectGone("Cia")
 }
+
+// TestChimeWhenSomeoneCalls: terminalen plingar när någon ringer upp,
+// bara för den som har valt det.
+func TestChimeWhenSomeoneCalls(t *testing.T) {
+	b := startBBS(t, nil)
+	_, boKey := b.member("Bo")
+	_, ciaKey := b.member("Cia")
+	_, danKey := b.member("Dan")
+	_, evaKey := b.member("Eva")
+	bo, cia := b.dial("x", boKey, 80, 24), b.dial("x", ciaKey, 38, 20)
+	cia.expect("Huvudmeny")
+	bo.expect("Cia på huvudmenyn")
+	if n := bo.bells.Load(); n != 0 {
+		t.Fatalf("det plingade %d gånger utan att Bo har valt det", n)
+	}
+	bo.press("v")
+	bo.expect("P slå på pling")
+	bo.press("p")
+	bo.expect("Det plingar när någon ringer upp.")
+	bo.waitFor(func() bool { return bo.bells.Load() == 1 })
+	bo.show("Vilka är inne, med pling")
+	bo.press("\x1b")
+	bo.expect("[C] Chatt")
+
+	b.dial("x", danKey, 80, 24).expect("Huvudmeny")
+	bo.waitFor(func() bool { return bo.bells.Load() == 2 })
+	if n := cia.bells.Load(); n != 0 {
+		t.Fatalf("det plingade hos Cia: %d", n)
+	}
+
+	// Valet följer kontot och går att stänga av.
+	bo.press("v")
+	bo.expect("P stäng av pling")
+	bo.press("p")
+	bo.expect("Plinget är avstängt.")
+	b.dial("x", evaKey, 80, 24).expect("Huvudmeny")
+	bo.expect("Eva")
+	bo.pause()
+	if n := bo.bells.Load(); n != 2 {
+		t.Fatalf("det plingade fast det är avstängt: %d", n)
+	}
+}

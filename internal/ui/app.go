@@ -292,6 +292,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.env.missed++
 			}
 		}
+	case hub.Arrived:
+		if a.env.account.Chime {
+			return a, tea.Raw("\a")
+		}
+		return a, nil
 	case hub.Deleted, hub.ChannelsChanged, hub.AccountChanged:
 		if a.env.client != nil {
 			a.env.countUnread()

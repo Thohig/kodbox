@@ -226,7 +226,7 @@ func TestMenuBoxes(t *testing.T) {
 	b := startBBS(t, nil)
 	_, key := b.member("Bo")
 	tm := b.dial("x", key, 80, 24)
-	for _, want := range []string{"Servern", "OS ", "CPU ", "Minne", "Disk ", "ledigt", "Nytt i Kodbox", "Ormtornet"} {
+	for _, want := range []string{"Servern", "OS ", "CPU ", "Minne", "Disk ", "ledigt", "Nytt i Kodbox", "Pling när någon ringer"} {
 		tm.expect(want)
 	}
 	tm.never("…") // inget i rutorna är kapat

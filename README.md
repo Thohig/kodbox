@@ -79,7 +79,7 @@ Du kan också skapa en kod direkt på servern:
 | **C** | Huvudmenyn | Chatt |
 | **P** | Huvudmenyn | Projekt (om funktionen är påslagen för kontot) |
 | **O** | Huvudmenyn | Ormtornet (om spelet är påslaget på servern) |
-| **V** | Huvudmenyn | Vilka som är inne just nu, och vad de gör |
+| **V** | Huvudmenyn | Vilka som är inne just nu, och vad de gör. **P** slår på pling |
 | **N** | Huvudmenyn | Mina nycklar |
 | **I** | Huvudmenyn | Info: servern och det senaste i Kodbox |
 | **S** | Huvudmenyn | Sysop-menyn (bara sysop) |
@@ -104,6 +104,11 @@ andra du inte har läst. Den som inte har tryckt på en tangent på tio minuter
 (`away_minutes` i konfigen) visas som borta, och den som är inne från flera
 enheter först när alla är stilla. `/borta` gör det direkt. Första tangenten
 tar en tillbaka, och chatten säger då hur många rader som kom under tiden.
+
+**Pling.** Med **P** under **V** ger terminalen en signal när någon annan
+ringer upp. Det är avstängt från början, och valet sparas på kontot. Om det
+hörs eller bara blinkar bestämmer terminalen. Det plingar inte för en enhet
+till, för den som är tillbaka inom en minut eller efter en omstart av Kodbox.
 
 Sysop kan skapa inbjudningskoder och kanaler, stänga av och öppna konton och
 läsa loggen över vad sysopar har gjort. Att stänga av ett konto bryter dess
@@ -526,23 +531,32 @@ växeln som tar emot sftp.
   igång.
 
 **Som en disk på datorn.** Med [rclone](https://rclone.org) kan arkivet
-monteras och användas från Finder. Provat på macOS, utan macFUSE:
+monteras och användas från Finder, utan macFUSE. **M** under **F** i
+huvudmenyn visar kommandona med serverns adress ifylld. Anslutningen bryts
+efter 30 minuter, men rclone ansluter igen av sig själv.
+
+På en Mac finns också en ikon som sköter det:
 
 ```sh
-rclone config create kodbox sftp host kodbox.example.org user bo \
-  key_file ~/.ssh/id_ed25519 shell_type none
-mkdir -p ~/Kodbox
-rclone nfsmount kodbox: ~/Kodbox --vfs-cache-mode full \
-  --sftp-connections 2 --dir-cache-time 10s
+mac/installera.sh kodbox.example.org
 ```
 
-`--sftp-connections 2` behövs, för fler släpper Kodbox inte in. Disken
-finns så länge kommandot körs; `umount ~/Kodbox` tar bort den. Mappar,
-tomma filer och filer vars namn börjar med punkt tas inte emot.
+Skriptet bygger appen på den egna datorn, lägger den i `~/Applications` och
+frågar efter SSH-nyckeln. Det kräver Apples utvecklarverktyg, och att man
+har ringt upp Kodbox med ssh en gång, så att serverns nyckel är känd.
 
-Tänk på att rclone skickar filen först efter att den är sparad på disken.
-Säger Kodbox nej, till exempel för att filen är någon annans, ser den
-ändå sparad ut på den egna datorn. Felet syns bara där rclone körs.
+- **Klick på ikonen** monterar arkivet i `~/Kodbox` och öppnar mappen. Klick
+  igen ger valet att öppna mappen eller koppla från.
+- **När appen avslutas** väntar den tills allt som är sparat är skickat.
+- **Nekar Kodbox en fil**, till exempel för att den är någon annans, säger
+  appen till. Utan appen syns det bara där rclone körs, och filen ser sparad
+  ut på den egna datorn. Vid frånkopplingen flyttas filen till mappen
+  `~/Kodbox – inte sparat`.
+- **Inställningar och logg** ligger i `~/Library/Application Support/Kodbox`.
+
+Kodbox släpper in två sftp-anslutningar per konto, och en monterad disk kan
+använda båda. Mappar, tomma filer och filer vars namn börjar med punkt tas
+inte emot.
 
 Sftp är här inte operativsystemets. Klienten ser ett träd som bara
 finns i Kodbox: en mapp per area, och under `projekt` en mapp per

@@ -362,6 +362,25 @@ func TestArchiveScreens(t *testing.T) {
 	ct.expect("Att ladda upp är inte påslaget för ditt konto")
 	ct.never("N ny area")
 
+	// Anvisningen för att montera arkivet, bred och smal.
+	ct.press("m")
+	ct.expect("Filarkiv · Som en disk")
+	ct.expect("rclone config create kodbox sftp host")
+	ct.show("Filarkivet som en disk")
+	ct.press("\x1b[6~")
+	ct.expect("umount ~/Kodbox")
+	ct.press("\x1b")
+	ct.expect("0 filer")
+	mt := b.dial("x", ciaKey, 38, 20)
+	mt.expect("[F] Filarkiv")
+	mt.press("f")
+	mt.expect("texter")
+	mt.press("m")
+	mt.expect("brew install rclone")
+	mt.show("Filarkivet som en disk, smalt")
+	mt.press("\x1b")
+	mt.expect("texter")
+
 	// Bo skickar en fil med sftp. Cia ser den dyka upp som ny.
 	text := "Rad ett\nRad två med \x1b[31mfärgkod\n"
 	if err := put(b.sftpClient(boKey), "/texter/LASMIG.TXT", []byte(text)); err != nil {

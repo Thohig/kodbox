@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -281,6 +282,7 @@ type term struct {
 	mu      sync.Mutex // skyddar emu
 	emu     *cvt.Emulator
 	closed  chan struct{}
+	bells   atomic.Int32 // så många gånger terminalen har plingat
 }
 
 // Write tar emot det servern ritar.
@@ -299,6 +301,7 @@ func (b *bbs) dial(user string, signer gossh.Signer, cols, rows int) *term {
 		b.t.Fatal(err)
 	}
 	tm := &term{t: b.t, conn: conn, session: session, emu: cvt.NewEmulator(cols, rows), closed: make(chan struct{})}
+	tm.emu.SetCallbacks(cvt.Callbacks{Bell: func() { tm.bells.Add(1) }})
 	tm.stdin, _ = session.StdinPipe()
 	stdout, _ := session.StdoutPipe()
 	if err := session.RequestPty("xterm-256color", rows, cols, gossh.TerminalModes{}); err != nil {
