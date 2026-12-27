@@ -217,6 +217,7 @@ type File struct {
 	Text   string
 	Binary bool // då är Text tom
 	Size   int64
+	Hash   string // innehållets hash i arkivet
 }
 
 // File läser en fil ur arkivet vid rev.
@@ -236,7 +237,7 @@ func (s *Store) File(projectID int64, rev, name string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	file := File{Size: f.Size}
+	file := File{Size: f.Size, Hash: f.Hash.String()}
 	if f.Size > MaxFileSize {
 		return file, ErrTooLarge
 	}

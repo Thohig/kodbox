@@ -212,3 +212,71 @@ func TestSeed(t *testing.T) {
 		t.Fatal("Seed godkände ett filnamn med sökväg")
 	}
 }
+
+func TestWriteFile(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Create(3)
+	change := func(path, content, base string) Change {
+		return Change{Branch: "main", Path: path, Content: content, Base: base,
+			Author: "Åsa", Email: "åsa@kodbox", Message: "Ändrade " + path + "\n", When: time.Now()}
+	}
+	// Första filen i ett tomt arkiv skapar grenen.
+	_, readme, err := s.WriteFile(3, change("README.md", "# Hej\n", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// En fil i en ny undermapp, och en ändring av den.
+	_, mainGo, err := s.WriteFile(3, change("cmd/hej/main.go", "package main\n", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.WriteFile(3, change("cmd/hej/main.go", "package main\n\nfunc main() {}\n", mainGo)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", s.Path(3), "fsck", "--strict").CombinedOutput(); err != nil {
+		t.Fatalf("git fsck: %v\n%s", err, out)
+	}
+	if f, _ := s.File(3, "main", "cmd/hej/main.go"); f.Text != "package main\n\nfunc main() {}\n" {
+		t.Fatalf("main.go: %q", f.Text)
+	}
+	if f, _ := s.File(3, "main", "README.md"); f.Text != "# Hej\n" || f.Hash != readme {
+		t.Fatalf("README.md rördes: %+v", f)
+	}
+	if log, _ := s.Log(3, "main", 0, 10); len(log) != 3 || log[0].Author != "Åsa" {
+		t.Fatalf("historik: %+v", log)
+	}
+
+	// Filen har ändrats sedan den öppnades: nekas, om man inte tvingar.
+	if _, _, err := s.WriteFile(3, change("cmd/hej/main.go", "x\n", mainGo)); !errors.Is(err, ErrChanged) {
+		t.Fatalf("gammal bas: %v", err)
+	}
+	forced := change("cmd/hej/main.go", "x\n", mainGo)
+	forced.Force = true
+	if _, _, err := s.WriteFile(3, forced); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.WriteFile(3, change("README.md", "# Hej\n", readme)); !errors.Is(err, ErrNoChange) {
+		t.Fatalf("oförändrad: %v", err)
+	}
+	// En ny fil får inte skriva över en som redan finns, eller en mapp.
+	if _, _, err := s.WriteFile(3, change("README.md", "nytt\n", "")); !errors.Is(err, ErrChanged) {
+		t.Fatalf("ny fil över befintlig: %v", err)
+	}
+	if _, _, err := s.WriteFile(3, change("cmd", "x", "")); !errors.Is(err, ErrIsDir) {
+		t.Fatalf("fil över mapp: %v", err)
+	}
+	if _, _, err := s.WriteFile(3, change("README.md/x", "x", "")); !errors.Is(err, ErrIsDir) {
+		t.Fatalf("mapp över fil: %v", err)
+	}
+	for _, bad := range []string{"", "/", "../x", "a/../b", ".git/config", "a/.GIT/x", "a//b", "a\\b", "a/./b", "x\x1b[2J"} {
+		if _, _, err := s.WriteFile(3, change(bad, "x", "")); !errors.Is(err, ErrBadPath) {
+			t.Errorf("sökvägen %q: %v", bad, err)
+		}
+	}
+	if _, _, err := s.WriteFile(3, Change{Branch: "annan", Path: "x", Content: "x"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("okänd gren: %v", err)
+	}
+}
