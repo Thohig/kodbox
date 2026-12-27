@@ -323,7 +323,7 @@ func (s *sysop) viewFeatures() string {
 		b.WriteString(marker + name + " " + state + "\n")
 	}
 	return b.String() + s.status() + "\n\n" +
-		styleDim.Render(wrap("Ändringen gäller direkt, även om kontot är inne. Chatten är alltid på. GitHub och e-post finns inte än, men valet sparas.", s.env.width))
+		styleDim.Render(wrap("Ändringen gäller direkt, även om kontot är inne. Chatten är alltid på. GitHub, e-post och att köra kod måste också vara påslaget på servern.", s.env.width))
 }
 
 func (s *sysop) viewProjects() string {
