@@ -259,26 +259,57 @@ skriva nya brev.
 - **Skickade brev** sparas av e-postservern om den gör det själv, som
   Gmail. Kodbox lägger ingen egen kopia i Skickat.
 
-## Doors och containrar (förberett)
+## Köra kod i containrar (valfritt)
 
-Kodbox kan lämna över en sessions terminal till ett annat program och
-ta tillbaka den när programmet är klart. Det är grunden för doors
-(egna program och spel som startas inifrån) och för terminaler i
-isolerade containrar. Inga sådana program följer med än, och så länge
-listan är tom syns inget i menyn.
+En medlem kan öppna en terminal i en isolerad container med en kopia
+av ett projekts kod: R i projektet. Avstängt som standard och valfritt
+på två nivåer: `[containers] enabled = true` i `kodbox.toml`, och
+sysop slår på **Köra kod** för kontot (S, K, välj konto, F).
 
-- Ett program uppfyller `door.Program` i `internal/door` och läggs
-  till i `cmd/kodbox/doors.go`. Då dyker **D Doors** upp i huvudmenyn.
-- Programmet får tangenttryckningarna direkt, skärmen, fönstrets
-  storlek och vem som ringer. Det måste sluta när Kodbox säger till:
-  när linjen bryts, kontot stängs av eller Kodbox startas om.
-- Sysop slår av och på Doors per medlem, som övriga funktioner.
-- Efter en uppdatering av Kodbox hamnar man i listan över doors igen.
-  Det som ska överleva en uppdatering, till exempel en container, ska
-  leva utanför `kodbox-backend`. Programmet ansluter då bara dit.
-- Containrar är inte byggda. Det som återstår är ett program som
-  startar och ansluter till en container med gränser för minne,
-  processor, nät och tid, samt en containermotor på servern.
+- **En container per medlem och projekt.** Koden kopieras in från
+  huvudgrenen när containern skapas. Inget förs tillbaka till
+  projektet: det som ska sparas får man pusha eller skriva i editorn.
+- **Isolering:** Podman utan root, inget nät, skrivskyddat system,
+  inga extra rättigheter. Bara `/work` och `/tmp` går att skriva i, och
+  de ligger i minnet.
+- **Gränser** (standardvärden, ändras under `[containers]`): 512 MB
+  minne där filerna i `/work` räknas in, 128 MB i `/work`, en kärna,
+  128 processer, 2 timmars livstid, 2 containrar per konto och 4 på
+  servern.
+- **Lever utanför Kodbox.** Containern finns kvar när man går ut ur
+  den, lägger på eller när Kodbox uppdateras. R går in igen, X stoppar
+  och tar bort den. Skalet man satt i överlever inte, bara filerna och
+  det som kör i bakgrunden.
+- **Isoleringen är Linuxkärnans.** Den räcker för medlemmar man
+  känner, inte för kod från vem som helst.
+- **Avstängt konto:** sessionen bryts direkt, även i containern. Själva
+  containern ligger kvar tills tiden är slut.
+
+### Sätta upp det på servern
+
+Podman finns i Debian 13. Kodbox kör det som sin egen användare:
+
+```bash
+apt install podman passt uidmap slirp4netns
+loginctl enable-linger kodbox
+runuser -u kodbox -- podman pull docker.io/library/debian:trixie
+```
+
+Användaren `kodbox` behöver rader i `/etc/subuid` och `/etc/subgid`,
+och `kodbox-backend` behöver `XDG_RUNTIME_DIR=/run/user/<uid>` och får
+inte ha `ProtectHome`, `PrivateUsers` eller liknande som hindrar
+Podman. Avbilden hämtas aldrig av sig själv: det som står i `image`
+måste vara hämtat i förväg. Välj en avbild som har det språk ni kör.
+
+Det här är provat med ett låtsas-Podman i testerna och inte än på en
+riktig server.
+
+## Doors
+
+En door är ett program som får sessionens terminal en stund och lämnar
+tillbaka den. Containrarna ovan är byggda så. Egna doors läggs till i
+`cmd/kodbox/doors.go` och syns då under D i huvudmenyn, för konton som
+har funktionen Doors.
 
 ## Backup
 

@@ -1,13 +1,18 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
 	"kodbox/internal/core"
+	"kodbox/internal/door"
 	"kodbox/internal/hub"
 	"kodbox/internal/sanitize"
 	"kodbox/internal/sysinfo"
@@ -35,6 +40,7 @@ type project struct {
 	message string
 	good    bool
 	gone    bool // projektet finns inte (längre) för den här användaren
+	boxUp   bool // användarens container för projektet finns
 
 	events   []core.ProjectEvent
 	branches []string
@@ -51,6 +57,8 @@ func newProject(e *env, id int64) *project {
 	p.reload()
 	return p
 }
+
+func (p *project) init() tea.Cmd { return p.checkBox() }
 
 func (p *project) fail(err error) tea.Cmd {
 	var cmd tea.Cmd
@@ -121,7 +129,16 @@ func (p *project) hints() string {
 func (p *project) position() Position { return Position{Screen: "project", Project: p.id} }
 
 func (p *project) update(msg tea.Msg) (screen, tea.Cmd) {
-	switch msg.(type) {
+	switch msg := msg.(type) {
+	case boxState:
+		p.boxUp = msg.up
+		if msg.note != "" {
+			p.message, p.good = msg.note, true
+		}
+		if msg.err != nil {
+			p.message, p.good = capitalizeFirst(sanitize.Line(msg.err.Error()))+".", false
+		}
+		return p, nil
 	case hub.ChannelsChanged, hub.AccountChanged, hub.ProjectActivity:
 		if p.mode == projectOverview || p.mode == projectMembers {
 			return p, p.reload()
@@ -158,6 +175,20 @@ func (p *project) update(msg tea.Msg) (screen, tea.Cmd) {
 		return p, goTo(func(e *env) *chat { return openChat(e, channel) })
 	case "m":
 		p.mode = projectMembers
+	case "r":
+		return p, p.run()
+	case "x":
+		if p.boxUp && p.canRun() {
+			e, id := p.env, p.id
+			return p, func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				if err := e.deps.Boxes.Stop(ctx, id, e.account.ID); err != nil {
+					return boxState{up: true, err: errors.New("containern gick inte att stoppa")}
+				}
+				return boxState{note: "Containern är stoppad och borttagen."}
+			}
+		}
 	case "g":
 		if p.env.deps.Core.GitHubEnabled(p.env.account.ID) == nil && p.env.deps.GitHub != nil {
 			return p, goTo(func(e *env) *gitHub { return newGitHub(e, id) })
@@ -362,6 +393,12 @@ func (p *project) view() string {
 		}
 		items = append(items, item("G", label))
 	}
+	if p.canRun() {
+		items = append(items, item("R", "Kör koden i en container"))
+		if p.boxUp {
+			items = append(items, item("X", "Stoppa containern"))
+		}
+	}
 	if p.owner() {
 		items = append(items, item("T", "Ta bort projektet"))
 	}
@@ -446,4 +483,73 @@ func (p *project) viewMembers() string {
 		b.WriteString("\n" + styleKey.Render(wrap(question, e.width)) + "\n")
 	}
 	return b.String() + p.status()
+}
+
+// boxState är läget för användarens container i projektet.
+type boxState struct {
+	up   bool
+	note string
+	err  error
+}
+
+// canRun säger om valet att köra kod ska visas. Den riktiga kontrollen
+// görs i run.
+func (p *project) canRun() bool {
+	e := p.env
+	if e.deps.Boxes == nil {
+		return false
+	}
+	_, _, err := e.deps.Core.RunAccess(e.account.ID, p.id)
+	return err == nil
+}
+
+// checkBox tar reda på om containern finns, utan att hålla upp skärmen.
+func (p *project) checkBox() tea.Cmd {
+	if !p.canRun() {
+		return nil
+	}
+	e, id := p.env, p.id
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return boxState{up: e.deps.Boxes.Running(ctx, id, e.account.ID)}
+	}
+}
+
+// run öppnar en terminal i användarens container för projektet.
+// Behörigheten kontrolleras här, varje gång.
+func (p *project) run() tea.Cmd {
+	e, id := p.env, p.id
+	if e.deps.Boxes == nil {
+		return nil
+	}
+	account, _, err := e.deps.Core.RunAccess(e.account.ID, id)
+	if err != nil {
+		var cmd tea.Cmd
+		p.message, cmd = fail(err)
+		p.message, p.good = capitalizeFirst(p.message)+".", false
+		return cmd
+	}
+	if e.conn.Door == nil {
+		p.message, p.good = "Det går inte att öppna en terminal härifrån.", false
+		return nil
+	}
+	boxes, limit := e.deps.Boxes, e.deps.MaxProjectBytes
+	source := func(w io.Writer) error {
+		rev := "" // ett tomt arkiv ger en tom container
+		if branches, _ := e.deps.Repos.Branches(id); len(branches) > 0 {
+			rev = branches[0] // huvudgrenen står först
+		}
+		return e.deps.Repos.Tar(id, rev, w, limit)
+	}
+	who := door.Caller{AccountID: account.ID, Name: account.Name, Sysop: account.IsSysop()}
+	return e.conn.Door(boxes.Program(id, source), who, door.Window{Width: e.width, Height: e.height}, func(err error) tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		state := boxState{up: boxes.Running(ctx, id, account.ID), err: err}
+		if state.up && err == nil {
+			state.note = fmt.Sprintf("Containern finns kvar i högst %d timmar. R går in igen, X stoppar den.", int(boxes.Lifetime().Hours()))
+		}
+		return state
+	})
 }

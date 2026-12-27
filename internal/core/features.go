@@ -13,6 +13,7 @@ const (
 	FeatureProjects Feature = "projects"
 	FeatureGitHub   Feature = "github"
 	FeatureMail     Feature = "mail"
+	FeatureRun      Feature = "run"
 	FeatureDoors    Feature = "doors"
 )
 
@@ -32,6 +33,25 @@ var features = []FeatureInfo{
 	{Feature: FeatureGitHub, Name: "GitHub", Default: false},
 	{Feature: FeatureMail, Name: "E-post", Default: false},
 	{Feature: FeatureDoors, Name: "Doors", Default: true},
+	{Feature: FeatureRun, Name: "Köra kod", Default: false},
+}
+
+// ErrRunOff betyder att servern inte kör kod i containrar.
+var ErrRunOff = errors.New("att köra kod är inte påslaget på den här servern")
+
+// RunAccess kontrollerar att aktören får köra projektets kod i en
+// container: servern har det påslaget, kontot har funktionen och är med
+// i projektet. Läsrätt räcker, eftersom inget förs tillbaka.
+func (c *Core) RunAccess(actorID, projectID int64) (Account, Project, error) {
+	a, err := c.allowed(c.db, actorID, FeatureRun)
+	if err != nil {
+		return a, Project{}, err
+	}
+	if !c.opts.Containers {
+		return a, Project{}, ErrRunOff
+	}
+	_, p, err := c.member(c.db, actorID, projectID)
+	return a, p, err
 }
 
 // DoorAccess kontrollerar att aktören får starta doors, och ger kontot

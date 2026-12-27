@@ -25,8 +25,9 @@ type Config struct {
 	// egna äldre backuper i mappen. 0 = ta aldrig bort något.
 	BackupKeepDays int `toml:"backup_keep_days"`
 
-	GitHub GitHub `toml:"github"`
-	Mail   Mail   `toml:"mail"`
+	GitHub     GitHub     `toml:"github"`
+	Mail       Mail       `toml:"mail"`
+	Containers Containers `toml:"containers"`
 
 	// SecretKeyFile är nyckelfilen för hemligheter i databasen. Tom
 	// betyder secret.key i data_dir. Skapas vid första starten.
@@ -178,6 +179,39 @@ func (g GitHub) WebURL() string {
 		return g.Web
 	}
 	return "https://github.com"
+}
+
+// Containers är att köra projektens kod i isolerade containrar med
+// Podman. Avstängt som standard, och även när det är på bestämmer sysop
+// per medlem.
+type Containers struct {
+	Enabled    bool    `toml:"enabled"`
+	Command    string  `toml:"command"`     // tom = podman
+	Image      string  `toml:"image"`       // måste finnas hämtad på servern
+	MemoryMB   int     `toml:"memory_mb"`   // 0 = 512
+	DiskMB     int     `toml:"disk_mb"`     // 0 = 128, räknas in i minnet
+	CPUs       float64 `toml:"cpus"`        // 0 = 1
+	PIDs       int     `toml:"pids"`        // 0 = 128
+	Hours      int     `toml:"hours"`       // 0 = 2, sedan stoppas containern
+	PerAccount int     `toml:"per_account"` // 0 = 2
+	Total      int     `toml:"total"`       // 0 = 4
+}
+
+func or[T int | float64 | string](v, def T) T {
+	var zero T
+	if v == zero {
+		return def
+	}
+	return v
+}
+
+// WithDefaults fyller i det som inte är satt.
+func (c Containers) WithDefaults() Containers {
+	c.Command = or(c.Command, "podman")
+	c.MemoryMB, c.DiskMB = or(c.MemoryMB, 512), or(c.DiskMB, 128)
+	c.CPUs, c.PIDs, c.Hours = or(c.CPUs, 1), or(c.PIDs, 128), or(c.Hours, 2)
+	c.PerAccount, c.Total = or(c.PerAccount, 2), or(c.Total, 4)
+	return c
 }
 
 // Mail är e-postklienten mot medlemmarnas egna brevlådor. Avstängd som

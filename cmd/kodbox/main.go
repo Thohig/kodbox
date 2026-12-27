@@ -209,9 +209,13 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		Vault:              secrets,
 		GitHub:             cfg.GitHub.Enabled,
 		Mail:               cfg.Mail.Enabled,
+		Containers:         cfg.Containers.Enabled,
 	})
 	srv := line.New(cfg, app, h, repos, docs, log)
 	srv.Doors = doors()
+	if cfg.Containers.Enabled {
+		srv.Boxes = newBoxes(cfg.Containers)
+	}
 	if cfg.Mail.Enabled {
 		srv.Mail = &mail.Client{}
 	}

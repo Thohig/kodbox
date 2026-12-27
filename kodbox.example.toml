@@ -48,3 +48,18 @@ enabled = false
 # applösenord. Kodbox lagrar inga brev.
 [mail]
 enabled = false
+
+# Köra projektens kod i isolerade containrar med Podman (utan root).
+# Avstängt som standard. När det är på väljer sysop vilka medlemmar som
+# får, och varje medlem får en egen container per projekt. Avbilden
+# måste vara hämtad i förväg (podman pull). Se README.
+[containers]
+enabled = false
+# image       = "docker.io/library/debian:trixie"
+# memory_mb   = 512   # även filerna i /work räknas hit
+# disk_mb     = 128
+# cpus        = 1.0
+# pids        = 128
+# hours       = 2     # sedan stoppas containern av sig själv
+# per_account = 2
+# total       = 4

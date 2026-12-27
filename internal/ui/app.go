@@ -18,6 +18,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"golang.org/x/crypto/ssh"
 
+	runbox "kodbox/internal/box"
 	"kodbox/internal/config"
 	"kodbox/internal/core"
 	"kodbox/internal/door"
@@ -42,6 +43,7 @@ type Deps struct {
 	Repos           *repo.Store         // projektens Git-arkiv
 	GitHub          *github.Client      // nil = GitHub är inte påslaget på servern
 	Mail            *mail.Client        // nil = e-post är inte påslaget på servern
+	Boxes           *runbox.Runner      // nil = servern kör inte kod i containrar
 	Host            string              // serverns adress, för att visa hur man klonar
 	MaxProjectBytes int64               // gränsen för ett projekts storlek, 0 = ingen
 	Server          func() sysinfo.Info // uppgifter om servern, nil = visas inte

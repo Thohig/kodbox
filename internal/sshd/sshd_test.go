@@ -17,6 +17,7 @@ import (
 	"charm.land/cvt"
 	gossh "golang.org/x/crypto/ssh"
 
+	"kodbox/internal/box"
 	"kodbox/internal/config"
 	"kodbox/internal/core"
 	"kodbox/internal/door"
@@ -47,6 +48,7 @@ type bbs struct {
 	repos *repo.Store
 	doors *door.Registry // tom om inte testet lägger dit något
 	mail  *mail.Client   // satt av tester som har en e-postserver
+	boxes *box.Runner    // satt av tester som kör containrar
 	sysop core.Account
 
 	// Bara i delad drift: stoppa, krascha och starta programmet bakom
@@ -118,10 +120,16 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			Vault:              secrets,
 			GitHub:             cfg.GitHub.Enabled,
 			Mail:               cfg.Mail.Enabled,
+			Containers:         cfg.Containers.Enabled,
 		})
 		srv := line.New(cfg, b.core, b.hub, repos, docs, log)
 		srv.Doors = b.doors
 		srv.Mail = b.mail
+		if c := cfg.Containers.WithDefaults(); c.Enabled {
+			b.boxes = box.New(box.Config{Command: c.Command, Image: c.Image, MemoryMB: c.MemoryMB, DiskMB: c.DiskMB, CPUs: c.CPUs,
+				PIDs: c.PIDs, Lifetime: time.Duration(c.Hours) * time.Hour, PerAccount: c.PerAccount, Total: c.Total})
+			srv.Boxes = b.boxes
+		}
 		if cfg.GitHub.Enabled {
 			srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
 		}
