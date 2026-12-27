@@ -39,6 +39,9 @@ type participant struct {
 	wake    func()      // säger till sessionen att dokumentet har ändrats
 	pending atomic.Bool // en påminnelse är redan på väg
 	wantCol int         // kolumnen markören siktar på vid upp och ner
+
+	undo, redo stack
+	doing      kind // det pågående steget att ångra
 }
 
 // Doc är texten och markörerna.
@@ -150,40 +153,117 @@ func (d *Doc) clamp(p Pos) Pos {
 	return p
 }
 
-// Insert skriver text vid deltagarens markör. Texten får innehålla
-// radbrytningar.
-func (d *Doc) Insert(session int64, text string) error {
-	if text == "" {
-		return nil
-	}
+// edit gör en ändring åt en deltagare och påminner de andra om texten
+// ändrades.
+func (d *Doc) edit(session int64, change func(p *participant) error) error {
 	d.mu.Lock()
 	p := d.parts[session]
 	if p == nil {
 		d.mu.Unlock()
 		return nil
 	}
-	added := []rune(text)
-	if d.size+len(added) > MaxSize {
-		d.mu.Unlock()
+	p.Pos = d.clamp(p.Pos)
+	before := d.version
+	err := change(p)
+	p.undo = p.undo.trim()
+	changed := d.version != before
+	d.mu.Unlock()
+	if changed {
+		d.notify(session)
+	}
+	return err
+}
+
+// Insert skriver text vid deltagarens markör. Texten får innehålla
+// radbrytningar.
+func (d *Doc) Insert(session int64, text string) error {
+	return d.edit(session, func(p *participant) error { return d.write(p, []rune(text)) })
+}
+
+// write skriver text vid markören och flyttar den till slutet av texten.
+func (d *Doc) write(p *participant, text []rune) error {
+	if len(text) == 0 {
+		return nil
+	}
+	if d.size+len(text) > MaxSize {
 		return ErrTooLarge
 	}
-	at := d.clamp(p.Pos)
-	pieces := strings.Split(text, "\n")
-	line := d.lines[at.Line]
-	head, tail := line[:at.Col:at.Col], append([]rune(nil), line[at.Col:]...)
-
-	fresh := make([][]rune, len(pieces))
-	for i, piece := range pieces {
-		fresh[i] = []rune(piece)
+	k := kindNone
+	if len(text) == 1 && text[0] != '\n' {
+		k = kindTyping
+		// Varje ord är ett eget steg att ångra.
+		if line := d.lines[p.Pos.Line]; p.Pos.Col > 0 && line[p.Pos.Col-1] == ' ' && text[0] != ' ' {
+			p.doing = kindNone
+		}
 	}
-	fresh[0] = append(head, fresh[0]...)
-	lastLen := len(fresh[len(fresh)-1])
-	fresh[len(fresh)-1] = append(fresh[len(fresh)-1], tail...)
-	d.lines = append(d.lines[:at.Line], append(fresh, d.lines[at.Line+1:]...)...)
+	p.begin(k)
+	d.put(p, p.Pos, text)
+	return nil
+}
 
-	end := Pos{at.Line + len(pieces) - 1, lastLen}
+// put skriver text på en plats inom det pågående steget, med markören
+// efter texten.
+func (d *Doc) put(p *participant, at Pos, text []rune) {
+	inverse, end := d.insertAt(p, at, d.offset(at), text)
+	p.record(inverse)
+	p.Pos, p.wantCol = end, -1
+}
+
+// cut tar bort texten mellan a och b inom det pågående steget, med
+// markören där texten fanns.
+func (d *Doc) cut(p *participant, a, b Pos) {
+	if a.before(b) {
+		p.record(d.removeRange(p, a, b, d.offset(a)))
+		p.Pos, p.wantCol = a, -1
+	}
+}
+
+// offset är platsen räknad i tecken från början av dokumentet.
+func (d *Doc) offset(p Pos) int {
+	n := p.Col
+	for _, line := range d.lines[:p.Line] {
+		n += len(line) + 1
+	}
+	return n
+}
+
+// posAt är motsatsen till offset.
+func (d *Doc) posAt(offset int) Pos {
+	for i, line := range d.lines {
+		if offset <= len(line) {
+			return Pos{i, offset}
+		}
+		offset -= len(line) + 1
+	}
+	return Pos{len(d.lines) - 1, len(d.lines[len(d.lines)-1])}
+}
+
+// insertAt skriver text på en plats, som också ges som offset. Alla
+// markörer efter platsen flyttas med. Svaret är hur ändringen tas
+// tillbaka och var texten slutar.
+func (d *Doc) insertAt(p *participant, at Pos, offset int, text []rune) (inverse op, end Pos) {
+	line := d.lines[at.Line]
+	var fresh [][]rune
+	from := 0
+	for i, r := range text {
+		if r == '\n' {
+			fresh = append(fresh, append([]rune(nil), text[from:i]...))
+			from = i + 1
+		}
+	}
+	fresh = append(fresh, append([]rune(nil), text[from:]...))
+	breaks := len(fresh) - 1
+	fresh[0] = append(append(make([]rune, 0, len(line)+len(fresh[0])), line[:at.Col]...), fresh[0]...)
+	end = Pos{at.Line + breaks, len(fresh[breaks])}
+	fresh[breaks] = append(fresh[breaks], line[at.Col:]...)
+	if breaks == 0 {
+		d.lines[at.Line] = fresh[0]
+	} else {
+		d.lines = append(d.lines[:at.Line], append(fresh, d.lines[at.Line+1:]...)...)
+	}
+
 	for _, other := range d.parts {
-		c := d.clampLoose(other.Pos)
+		c := other.Pos
 		// En annan markör på exakt samma plats står kvar före den nya
 		// texten. Annars skulle dess nästa backsteg ta bort det någon
 		// annan just skrev.
@@ -193,44 +273,43 @@ func (d *Doc) Insert(session int64, text string) error {
 		if c.Line == at.Line {
 			c.Col = end.Col + (c.Col - at.Col)
 		}
-		c.Line += len(pieces) - 1
+		c.Line += breaks
 		other.Pos = c
 	}
-	p.Pos, p.wantCol = end, -1
-	d.changed(p, len(added))
-	d.mu.Unlock()
-	d.notify(session)
-	return nil
+	d.changed(p, len(text), op{pos: offset, ins: text})
+	return op{pos: offset, del: len(text)}, end
 }
 
-// clampLoose är som clamp men för markörer som ska räknas om mot en
-// text som just har ändrats: bara negativa värden rättas.
-func (d *Doc) clampLoose(p Pos) Pos {
-	return Pos{max(p.Line, 0), max(p.Col, 0)}
-}
-
-func (d *Doc) changed(p *participant, delta int) {
+// changed räknar upp versionen, och räknar om det de andra kan ångra.
+func (d *Doc) changed(p *participant, delta int, o op) {
 	d.size += delta
 	d.version++
 	d.editors[p.Name] = true
-}
-
-// remove tar bort texten mellan a och b och flyttar markörerna.
-func (d *Doc) remove(p *participant, a, b Pos) {
-	if !a.before(b) {
-		return
-	}
-	removed := 0
-	if a.Line == b.Line {
-		removed = b.Col - a.Col
-	} else {
-		removed = len(d.lines[a.Line]) - a.Col + b.Col + (b.Line - a.Line)
-		for i := a.Line + 1; i < b.Line; i++ {
-			removed += len(d.lines[i])
+	for _, other := range d.parts {
+		if other != p {
+			other.undo.rebase(o)
+			other.redo.rebase(o)
 		}
 	}
-	joined := append(append([]rune(nil), d.lines[a.Line][:a.Col]...), d.lines[b.Line][b.Col:]...)
-	d.lines = append(d.lines[:a.Line], append([][]rune{joined}, d.lines[b.Line+1:]...)...)
+}
+
+// removeRange tar bort texten mellan a och b och flyttar markörerna.
+// offset är platsen a. Svaret är hur ändringen tas tillbaka.
+func (d *Doc) removeRange(p *participant, a, b Pos, offset int) (inverse op) {
+	var removed []rune
+	if a.Line == b.Line {
+		line := d.lines[a.Line]
+		removed = append(removed, line[a.Col:b.Col]...)
+		d.lines[a.Line] = append(append(make([]rune, 0, len(line)), line[:a.Col]...), line[b.Col:]...)
+	} else {
+		removed = append(removed, d.lines[a.Line][a.Col:]...)
+		for i := a.Line + 1; i < b.Line; i++ {
+			removed = append(append(removed, '\n'), d.lines[i]...)
+		}
+		removed = append(append(removed, '\n'), d.lines[b.Line][:b.Col]...)
+		joined := append(append([]rune(nil), d.lines[a.Line][:a.Col]...), d.lines[b.Line][b.Col:]...)
+		d.lines = append(d.lines[:a.Line], append([][]rune{joined}, d.lines[b.Line+1:]...)...)
+	}
 	for _, other := range d.parts {
 		c := other.Pos
 		switch {
@@ -244,8 +323,8 @@ func (d *Doc) remove(p *participant, a, b Pos) {
 		}
 		other.Pos = c
 	}
-	p.Pos, p.wantCol = a, -1
-	d.changed(p, -removed)
+	d.changed(p, -len(removed), op{pos: offset, del: len(removed)})
+	return op{pos: offset, ins: removed}
 }
 
 // Backspace tar bort tecknet före markören, eller radbrytningen.
@@ -255,54 +334,39 @@ func (d *Doc) Backspace(session int64) { d.erase(session, -1) }
 func (d *Doc) Delete(session int64) { d.erase(session, 1) }
 
 func (d *Doc) erase(session int64, direction int) {
-	d.mu.Lock()
-	p := d.parts[session]
-	if p == nil {
-		d.mu.Unlock()
-		return
-	}
-	at := d.clamp(p.Pos)
-	a, b := at, at
-	if direction < 0 {
-		a = d.step(at, -1)
-	} else {
-		b = d.step(at, 1)
-	}
-	before := d.version
-	d.remove(p, a, b)
-	changed := d.version != before
-	d.mu.Unlock()
-	if changed {
-		d.notify(session)
-	}
+	d.edit(session, func(p *participant) error {
+		a, b := p.Pos, p.Pos
+		if direction < 0 {
+			a = d.step(a, -1)
+		} else {
+			b = d.step(b, 1)
+		}
+		if a.before(b) {
+			p.begin(kindErasing)
+			d.cut(p, a, b)
+		}
+		return nil
+	})
 }
 
 // DeleteLine tar bort hela raden som markören står på.
 func (d *Doc) DeleteLine(session int64) {
-	d.mu.Lock()
-	p := d.parts[session]
-	if p == nil {
-		d.mu.Unlock()
-		return
-	}
-	at := d.clamp(p.Pos)
-	a, b := Pos{at.Line, 0}, Pos{at.Line + 1, 0}
-	if at.Line == len(d.lines)-1 {
-		b = Pos{at.Line, len(d.lines[at.Line])}
-		if at.Line > 0 {
-			a = Pos{at.Line - 1, len(d.lines[at.Line-1])}
+	d.edit(session, func(p *participant) error {
+		at := p.Pos
+		a, b := Pos{at.Line, 0}, Pos{at.Line + 1, 0}
+		if at.Line == len(d.lines)-1 {
+			b = Pos{at.Line, len(d.lines[at.Line])}
+			if at.Line > 0 {
+				a = Pos{at.Line - 1, len(d.lines[at.Line-1])}
+			}
 		}
-	}
-	before := d.version
-	d.remove(p, a, b)
-	if at.Line < len(d.lines) {
-		p.Pos = Pos{min(at.Line, len(d.lines)-1), 0}
-	}
-	changed := d.version != before
-	d.mu.Unlock()
-	if changed {
-		d.notify(session)
-	}
+		if a.before(b) {
+			p.begin(kindNone)
+			d.cut(p, a, b)
+			p.Pos = Pos{min(at.Line, len(d.lines)-1), 0}
+		}
+		return nil
+	})
 }
 
 // step ger platsen ett tecken framåt eller bakåt, över radgränser.
@@ -371,7 +435,7 @@ func (d *Doc) MoveCursor(session int64, move Move, lines int) {
 		at.Col, want = len(d.lines[at.Line]), -1
 	}
 	moved := at != p.Pos
-	p.Pos, p.wantCol = at, want
+	p.Pos, p.wantCol, p.doing = at, want, kindNone
 	d.mu.Unlock()
 	if moved {
 		d.notify(session)
@@ -382,7 +446,7 @@ func (d *Doc) MoveCursor(session int64, move Move, lines int) {
 func (d *Doc) SetCursor(session int64, pos Pos) {
 	d.mu.Lock()
 	if p := d.parts[session]; p != nil {
-		p.Pos, p.wantCol = d.clamp(pos), -1
+		p.Pos, p.wantCol, p.doing = d.clamp(pos), -1, kindNone
 	}
 	d.mu.Unlock()
 	d.notify(session)
@@ -463,7 +527,8 @@ func (d *Doc) Saved() {
 }
 
 // Replace byter hela texten, till exempel när ändringarna slängs. Alla
-// markörer hålls inom den nya texten.
+// markörer hålls inom den nya texten, och det går inte att ångra förbi
+// bytet.
 func (d *Doc) Replace(text string) {
 	d.mu.Lock()
 	d.setText(text)
@@ -471,6 +536,7 @@ func (d *Doc) Replace(text string) {
 	d.editors = map[string]bool{}
 	for _, p := range d.parts {
 		p.Pos, p.wantCol = d.clamp(p.Pos), -1
+		p.undo, p.redo, p.doing = nil, nil, kindNone
 	}
 	d.mu.Unlock()
 	d.notify(0)

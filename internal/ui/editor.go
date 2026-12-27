@@ -25,6 +25,9 @@ const (
 	editorMessage              // skriver commit-meddelandet
 	editorOverwrite            // filen har ändrats i arkivet: spara ändå?
 	editorDiscard              // slänga ändringarna?
+	editorFind                 // skriver det som ska sökas
+	editorReplace              // skriver det som ska stå i stället
+	editorGoto                 // skriver ett radnummer
 )
 
 // tabWidth är hur brett en tabb ritas. Varje tabb är lika bred, oavsett
@@ -42,6 +45,7 @@ type editor struct {
 	top, left int
 	mode      editorMode
 	input     textinput.Model
+	find      finder
 	message   string
 	good      bool
 	closed    bool // skärmen har lämnat dokumentet
@@ -119,9 +123,8 @@ func resumeEditor(e *env, pos Position) screen {
 
 func (ed *editor) position() Position {
 	pos := Position{Screen: "edit", Project: ed.p.ID, Rev: ed.room.Key.Branch, Path: ed.room.Key.Path}
-	if v := ed.room.View(ed.id, 0, 0); len(v.Cursors) > 0 && v.Cursors[0].Session == ed.id {
-		pos.Offset, pos.Col = v.Cursors[0].Pos.Line, v.Cursors[0].Pos.Col
-	}
+	at := ed.cursor()
+	pos.Offset, pos.Col = at.Line, at.Col
 	return pos
 }
 
@@ -143,13 +146,26 @@ func (ed *editor) hints() string {
 		return hintLine(hint("Enter", "spara"), hint("Esc", "avbryt"))
 	case editorOverwrite:
 		return hintLine(hint("S", "spara ändå"), hint("Esc", "avbryt"))
+	case editorFind:
+		if ed.env.narrow() {
+			return hintLine(hint("↑↓", "bläddra"), hint("Tab", "ersätt"), hint("Esc", "klar"))
+		}
+		return hintLine(hint("Enter/↓", "nästa"), hint("↑", "förra"), hint("Tab", "ersätt"), hint("Esc", "klar"))
+	case editorReplace:
+		if ed.env.narrow() {
+			return hintLine(hint("Enter", "byt"), hint("^A", "alla"), hint("↓", "nästa"), hint("Esc", "ut"))
+		}
+		return hintLine(hint("Enter", "byt den här"), hint("↓", "hoppa över"), hint("Ctrl+A", "byt alla"), hint("Esc", "klar"))
+	case editorGoto:
+		return hintLine(hint("Enter", "gå dit"), hint("Esc", "avbryt"))
 	case editorDiscard:
 		return hintLine(hint("J", "ja, släng"), hint("N", "nej"))
 	}
 	if ed.env.narrow() {
-		return hintLine(hint("^S", "spara"), hint("^R", "släng"), hint("Esc", "lämna"))
+		return hintLine(hint("^S", "spara"), hint("^Z", "ångra"), hint("^F", "sök"), hint("Esc", "ut"))
 	}
-	return hintLine(hint("Ctrl+S", "spara"), hint("Ctrl+K", "ta bort rad"), hint("Ctrl+R", "släng ändringar"), hint("Esc", "lämna"))
+	return hintLine(hint("^S", "spara"), hint("^Z", "ångra"), hint("^F", "sök"), hint("^G", "rad"),
+		hint("^U", "kommentera"), hint("^R", "släng"), hint("Esc", "lämna"))
 }
 
 func (ed *editor) back() tea.Cmd {
@@ -178,14 +194,24 @@ func (ed *editor) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		return ed, nil
 	case tea.PasteMsg:
-		if ed.mode == editorTyping {
+		switch ed.mode {
+		case editorTyping:
+			ed.message = ""
 			ed.insert(msg.Content)
+		case editorMessage, editorFind, editorReplace, editorGoto:
+			return ed, ed.typeInput(msg)
 		}
 		return ed, nil
 	case tea.KeyPressMsg:
 		switch ed.mode {
 		case editorMessage:
 			return ed, ed.updateMessage(msg)
+		case editorFind:
+			return ed, ed.updateFind(msg)
+		case editorReplace:
+			return ed, ed.updateReplace(msg)
+		case editorGoto:
+			return ed, ed.updateGoto(msg)
 		case editorOverwrite:
 			ed.mode = editorTyping
 			if strings.ToLower(msg.String()) == "s" {
@@ -204,21 +230,54 @@ func (ed *editor) update(msg tea.Msg) (screen, tea.Cmd) {
 	return ed, nil
 }
 
-// insert skriver text vid markören. Det som inte är vanlig text rensas
-// bort, som för allt annat användare skriver.
-func (ed *editor) insert(text string) {
+// plainText rensar bort det som inte är vanlig text, som för allt annat
+// användare skriver. Tabbar och radbrytningar får vara kvar.
+func plainText(text string) string {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	var b strings.Builder
-	for _, piece := range strings.SplitAfter(text, "\t") {
-		tab := strings.HasSuffix(piece, "\t")
-		b.WriteString(strings.ReplaceAll(sanitize.Code(strings.TrimSuffix(piece, "\t")), "\u00a0", " "))
-		if tab {
-			b.WriteByte('\t')
-		}
+	pieces := strings.Split(text, "\t")
+	for i, piece := range pieces {
+		pieces[i] = strings.ReplaceAll(sanitize.Code(piece), "\u00a0", " ")
 	}
-	if err := ed.room.Insert(ed.id, b.String()); err != nil {
-		ed.message, ed.good = "Filen får inte bli större än så här.", false
+	return strings.Join(pieces, "\t")
+}
+
+// insert skriver text vid markören.
+func (ed *editor) insert(text string) {
+	if err := ed.room.Insert(ed.id, plainText(text)); err != nil {
+		ed.tooLarge()
 	}
+}
+
+func (ed *editor) tooLarge() {
+	ed.message, ed.good = "Filen får inte bli större än så här.", false
+}
+
+// write byter ut det som står före markören, se edit.Doc.Type.
+func (ed *editor) write(change func(before string) (int, string)) {
+	if err := ed.room.Type(ed.id, change); err != nil {
+		ed.tooLarge()
+	}
+}
+
+// unit är ett stegs indrag i filen. Början av filen räcker för att se
+// vilken stil den har.
+func (ed *editor) unit() string {
+	return edit.IndentUnit(ed.room.Key.Path, ed.room.View(ed.id, 0, 1000).Lines)
+}
+
+// toggleComment kommenterar raden och går till nästa, så att man kan
+// ta flera rader i följd.
+func (ed *editor) toggleComment() {
+	comment, ok := edit.CommentFor(ed.room.Key.Path)
+	if !ok {
+		ed.message, ed.good = "Jag vet inte hur man kommenterar i den här filtypen.", false
+		return
+	}
+	if err := ed.room.EditLine(ed.id, func(line string) string { return edit.ToggleComment(line, comment) }); err != nil {
+		ed.tooLarge()
+		return
+	}
+	ed.room.MoveCursor(ed.id, edit.Down, 1)
 }
 
 func (ed *editor) key(msg tea.KeyPressMsg) tea.Cmd {
@@ -246,11 +305,60 @@ func (ed *editor) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	case "ctrl+k":
 		doc.DeleteLine(ed.id)
+	case "ctrl+z":
+		if !doc.Undo(ed.id) {
+			ed.message, ed.good = "Du har inget mer att ångra.", true
+		}
+	case "ctrl+y":
+		if !doc.Redo(ed.id) {
+			ed.message, ed.good = "Det finns inget att göra om.", true
+		}
+	case "ctrl+f":
+		ed.startFind()
+	case "f3", "shift+f3":
+		direction := 1
+		if msg.String() != "f3" {
+			direction = -1
+		}
+		if ed.find.query == "" {
+			ed.startFind()
+		} else if !ed.seek(ed.cursor(), direction, false) {
+			ed.message, ed.good = "Det du sökte finns inte längre.", false
+		}
+	case "ctrl+g":
+		ed.mode = editorGoto
+		ed.input = newInput("Gå till rad: ", 20)
+	case "ctrl+u", "ctrl+_", "ctrl+/":
+		ed.toggleComment()
+	case "alt+up":
+		doc.MoveLine(ed.id, -1)
+	case "alt+down":
+		doc.MoveLine(ed.id, 1)
 	case "enter":
-		ed.insert("\n" + ed.indent())
+		unit := ed.unit()
+		ed.write(func(before string) (int, string) { return 0, edit.NewLine(before, unit, doc.Key.Path) })
 	case "tab":
-		ed.insert("\t")
+		unit := ed.unit()
+		ed.write(func(before string) (int, string) { return 0, edit.TabText(before, unit) })
+	case "shift+tab":
+		unit := ed.unit()
+		doc.EditLine(ed.id, func(line string) string { return edit.Outdent(line, unit) })
+	case "}", ")", "]":
+		unit := ed.unit()
+		ed.write(func(before string) (int, string) { return edit.CloseBlock(before, unit), msg.String() })
 	case "backspace":
+		if at := ed.cursor(); at.Col > 1 {
+			unit := ed.unit()
+			erase := 1
+			if line := doc.View(ed.id, at.Line, 1).Lines; len(line) == 1 {
+				runes := []rune(line[0])
+				erase = edit.EraseBack(string(runes[:min(at.Col, len(runes))]), unit)
+			}
+			if erase > 1 {
+				ed.write(func(before string) (int, string) { return edit.EraseBack(before, unit), "" })
+				return nil
+			}
+		}
 		doc.Backspace(ed.id)
 	case "delete":
 		doc.Delete(ed.id)
@@ -280,26 +388,6 @@ func (ed *editor) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	return nil
-}
-
-// indent är indraget på raden markören står på, fram till markören. En
-// ny rad börjar med samma indrag.
-func (ed *editor) indent() string {
-	v := ed.room.View(ed.id, 0, 0)
-	if len(v.Cursors) == 0 {
-		return ""
-	}
-	at := v.Cursors[0].Pos
-	line := ed.room.View(ed.id, at.Line, 1).Lines
-	if len(line) == 0 {
-		return ""
-	}
-	runes := []rune(line[0])
-	n := 0
-	for n < len(runes) && n < at.Col && (runes[n] == ' ' || runes[n] == '\t') {
-		n++
-	}
-	return string(runes[:n])
 }
 
 func (ed *editor) updateMessage(msg tea.KeyPressMsg) tea.Cmd {
@@ -439,6 +527,7 @@ func visualCol(line string, col int) int {
 
 type cursorCell struct {
 	col   int
+	width int // noll är ett tecken
 	style lipgloss.Style
 }
 
@@ -451,7 +540,7 @@ func overlay(line string, cells []cursorCell) string {
 			continue // två markörer på samma ställe: den första syns
 		}
 		b.WriteString(ansi.Cut(line, at, cell.col))
-		ch := ansi.Strip(ansi.Cut(line, cell.col, cell.col+1))
+		ch := ansi.Strip(ansi.Cut(line, cell.col, cell.col+max(cell.width, 1)))
 		if ch == "" {
 			ch = " "
 		}
@@ -519,12 +608,16 @@ func (ed *editor) view() string {
 	}
 	b.WriteString(ansi.Truncate(header, e.width, "…") + "\n")
 
+	// Parentesen som hör ihop med den vid markören, om den syns.
+	pair, paired := edit.MatchBracket(v.Lines, edit.Pos{Line: own.Line - v.From, Col: own.Col})
+
 	for i, raw := range v.Lines {
 		n := v.From + i
 		line := strings.ReplaceAll(raw, "\t", strings.Repeat(" ", tabWidth))
 		if n < len(colored) && ansi.Strip(colored[n]) == line {
 			line = colored[n]
 		}
+		line = ed.showMatches(line, raw)
 		var cells []cursorCell
 		for _, c := range v.Cursors {
 			if c.Pos.Line != n {
@@ -534,7 +627,10 @@ func (ed *editor) view() string {
 			if c.Session != ed.id {
 				style = cursorColors[c.Color%len(cursorColors)]
 			}
-			cells = append(cells, cursorCell{visualCol(raw, c.Pos.Col), style})
+			cells = append(cells, cursorCell{col: visualCol(raw, c.Pos.Col), style: style})
+		}
+		if paired && pair.Line == i {
+			cells = append(cells, cursorCell{col: visualCol(raw, pair.Col), style: bracketStyle})
 		}
 		if len(cells) > 0 {
 			// Den egna markören står först i listan och vinner om två
@@ -557,6 +653,10 @@ func (ed *editor) view() string {
 	case editorMessage:
 		ed.input.SetWidth(max(e.width-lipgloss.Width(ed.input.Prompt)-2, 5))
 		b.WriteString(ed.input.View())
+	case editorFind, editorReplace:
+		b.WriteString(ed.prompt(ed.findStatus()))
+	case editorGoto:
+		b.WriteString(ed.prompt(styleDim.Render("av " + itoa(v.Total))))
 	case editorOverwrite:
 		b.WriteString(styleKey.Render(ansi.Truncate("Filen har ändrats i arkivet sedan ni började. Den versionen finns kvar i historiken. [S] spara ändå", e.width, "…")))
 	case editorDiscard:

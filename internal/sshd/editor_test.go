@@ -125,7 +125,7 @@ func TestEditorDraftsAndNewFile(t *testing.T) {
 	tm.expect("Ny fil:")
 	tm.typeLine("cmd/hej/main.go")
 	tm.expect("nytt · cmd/hej/main.go")
-	tm.press("package main\r\rfunc main() {\r\tprintln(\"hej\")\r")
+	tm.press("package main\r\rfunc main() {\rprintln(\"hej\")\r")
 	tm.expect("println")
 	tm.show("Ny fil")
 
@@ -141,10 +141,11 @@ func TestEditorDraftsAndNewFile(t *testing.T) {
 	tm.expect("Här finns osparade ändringar")
 	tm.expect("println")
 
-	// Raden efter println fick samma indrag. Avsluta funktionen och spara.
+	// Raden i funktionen fick sitt indrag av sig själv, och raden efter
+	// samma. Avsluta funktionen, som tar bort indraget, och spara.
 	tm.press("\x1b[1;5F") // Ctrl+End
 	tm.expect("kol 2")
-	tm.press("\x7f}")
+	tm.press("}")
 	tm.press("\x13")
 	tm.expect("Lade till main.go")
 	tm.press("\r")
@@ -273,4 +274,152 @@ func TestEditorDraftSurvivesCrash(t *testing.T) {
 	bo.expect("[F] Filer")
 	bo.press("f")
 	bo.expect("osparat i editorn")
+}
+
+// Var och en ångrar bara sitt eget, också när de skriver i varandras rader.
+func TestEditorUndo(t *testing.T) {
+	b := startBBS(t, nil)
+	_, bo, cia, _, _ := inEditor(t, b, 80, 24)
+	bo.press("\x1a") // Ctrl+Z
+	bo.expect("Du har inget mer att ångra")
+	bo.press("ett två")
+	cia.expect("ett två# Hej")
+	cia.press("CIA ")
+	bo.expect("CIA ")
+	bo.press("\x1a")
+	cia.expectGone("två")
+	bo.press("\x1a")
+	cia.expectGone("ett")
+	cia.expect("CIA # Hej")
+	bo.press("\x19\x19") // Ctrl+Y
+	cia.expect("ett två")
+	bo.press("\x19")
+	bo.expect("Det finns inget att göra om")
+	cia.press("\x1a")
+	bo.expectGone("CIA")
+	bo.expect("ett två# Hej")
+
+	// En borttagen rad kommer tillbaka.
+	bo.press("\x0b") // Ctrl+K
+	cia.expectGone("Hej")
+	bo.press("\x1a")
+	cia.expect("ett två# Hej")
+}
+
+func TestEditorFindReplaceGoto(t *testing.T) {
+	for _, size := range []struct{ cols, rows int }{{80, 24}, {38, 20}} {
+		t.Run(fmt.Sprintf("%dx%d", size.cols, size.rows), func(t *testing.T) {
+			b := startBBS(t, nil)
+			_, bo, cia, _, _ := inEditor(t, b, size.cols, size.rows)
+			at := func(line, col int) string {
+				if size.cols < 60 {
+					return fmt.Sprintf("· %d:%d", line, col)
+				}
+				return fmt.Sprintf("rad %d, kol %d", line, col)
+			}
+			paste := func(text string) { bo.press("\x1b[200~" + text + "\x1b[201~") }
+			paste(strings.Repeat("rad\n", 60) + "Alfa beta alfa\n")
+			cia.expect("4 rad")
+
+			bo.press("\x07") // Ctrl+G
+			bo.expect("Gå till rad:")
+			bo.press("30:2\r")
+			bo.expect(at(30, 2))
+			bo.press("\x079999\r")
+			bo.expect("Filen har bara")
+			bo.press("\x07x\r")
+			bo.expect("Skriv ett radnummer")
+
+			// Sökningen börjar där markören står och tar varv.
+			bo.press("\x071\r")
+			bo.expect(at(1, 1))
+			bo.press("\x06") // Ctrl+F
+			bo.expect("Sök:")
+			bo.press("alfa")
+			bo.expect("1 av 2")
+			bo.expect(at(61, 1))
+			bo.show("Sök")
+			bo.press("\r")
+			bo.expect("2 av 2")
+			bo.expect(at(61, 11))
+			bo.press("\r")
+			bo.expect("1 av 2")
+			bo.press("\x1b[A")
+			bo.expect("2 av 2")
+			bo.press("q")
+			bo.expect("finns inte")
+			bo.press("\x7f")
+			bo.expect("1 av 2")
+
+			// Byt den första, sedan resten. Allt går att ångra.
+			bo.press("\t")
+			bo.expect("Ersätt med:")
+			paste("gam\x1b[31mma")
+			bo.show("Ersätt")
+			bo.press("\r")
+			cia.press("\x1b[1;5F")
+			cia.expect("beta alfa")
+			cia.expectGone("Alfa")
+			bo.press("\x01") // Ctrl+A
+			bo.expect("Bytte på 1 ställe.")
+			cia.expectGone("alfa")
+			bo.press("\x1a\x1a")
+			cia.expect("Alfa beta alfa")
+
+			// Tomt fält söker på samma ord igen.
+			bo.press("\x06")
+			bo.expect("Sök:")
+			bo.press("\r")
+			bo.expect("Sök: alfa")
+			bo.press("\x1b")
+			bo.expectGone("Sök:")
+		})
+	}
+}
+
+func TestEditorIndentAndComment(t *testing.T) {
+	b := startBBS(t, nil)
+	bo, boKey := b.member("Bo")
+	p, err := b.core.CreateProject(bo.ID, "py", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm := b.dial("x", boKey, 80, 24)
+	tm.expect("[P] Projekt")
+	tm.press("p")
+	tm.expect("Enter öppna")
+	tm.press("\r")
+	tm.expect("[F] Filer")
+	tm.press("f")
+	tm.expect("Tryck N")
+	tm.press("n")
+	tm.expect("Ny fil:")
+	tm.typeLine("a.py")
+	tm.expect("py · a.py")
+
+	// Kolon ger indrag med mellanslag, backsteg tar ett helt steg.
+	tm.press("def f():\rif x:\ry = 1\r\x7fz = (2)\r\x7fslut()")
+	tm.expect("slut()")
+	// Upp till "y = 1": dra ut raden, in igen med tabb, kommentera två rader.
+	tm.press("\x1b[A\x1b[A")
+	tm.expect("rad 3")
+	tm.press("\x1b[Z") // Shift+Tab
+	tm.press("\x1b[H\t")
+	tm.press("\x15") // Ctrl+U, går till nästa rad
+	tm.expect("# y = 1")
+	tm.expect("rad 4")
+	tm.press("\x1f") // Ctrl+7 på svenskt tangentbord
+	tm.expect("# z = (2)")
+	tm.show("Kommentarer")
+	// Flytta sista raden upp ett steg.
+	tm.press("\x1b[1;3A")
+	tm.expect("rad 4")
+	tm.press("\x13")
+	tm.expect("Vad har ändrats?")
+	tm.press("\r")
+	tm.expect("Sparat som commit")
+	file, err := b.repos.File(p.ID, "main", "a.py")
+	if want := "def f():\n    if x:\n        # y = 1\nslut()\n    # z = (2)\n"; err != nil || file.Text != want {
+		t.Fatalf("filen: %q, väntade %q, %v", file.Text, want, err)
+	}
 }

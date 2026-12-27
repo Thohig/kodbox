@@ -95,7 +95,7 @@ func (t *textbox) view(width, rows int) string {
 	out := make([]string, 0, rows)
 	for i, line := range v.Lines {
 		if v.From+i == at.Line {
-			line = overlay(line, []cursorCell{{ansi.StringWidth(string([]rune(line)[:min(at.Col, len([]rune(line)))])), ownCursor}})
+			line = overlay(line, []cursorCell{{col: ansi.StringWidth(string([]rune(line)[:min(at.Col, len([]rune(line)))])), style: ownCursor}})
 		}
 		out = append(out, ansi.Cut(line, left, left+width))
 	}

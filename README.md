@@ -242,6 +242,37 @@ pull requests och ärenden och kommentera, allt med den egna token.
 - Commits från editorn får adressen GitHub känner igen för den som har
   lagt in en token, så att de räknas som medlemmens där.
 
+## Editorn
+
+E på en fil i ett projekt öppnar den gemensamma editorn. Alla som har
+filen öppen ser samma text och varandras markörer.
+
+| Tangent | Gör |
+|---|---|
+| Ctrl+S | Spara som en commit |
+| Ctrl+Z, Ctrl+Y | Ångra, gör om |
+| Ctrl+F | Sök. Enter eller ↓ nästa, ↑ förra, Tab ersätt |
+| F3, Shift+F3 | Nästa och förra träffen, utan sökrutan |
+| Ctrl+G | Gå till rad: `12`, eller `12:5` för rad och kolumn |
+| Tab, Shift+Tab | Indrag in, dra ut raden ett steg |
+| Ctrl+U (även Ctrl+/) | Kommentera raden eller ta bort kommentaren, och gå till nästa |
+| Alt+↑, Alt+↓ | Flytta raden |
+| Ctrl+K | Ta bort raden |
+| Ctrl+R | Släng allas osparade ändringar |
+
+- **Ångra gäller bara det egna.** Det andra har skrivit står kvar, även
+  mitt i det man ångrar. Det går inte att ångra längre tillbaka än till
+  när man öppnade filen, och inte förbi Ctrl+R eller en omstart av
+  Kodbox.
+- **Sök** skiljer på stora och små bokstäver bara om man skriver någon
+  stor. Ctrl+A i ersättningen byter alla på en gång, högst 1000 rader åt
+  gången, och ångras med ett tryck.
+- **Indrag** följer filen: tabbar eller så många mellanslag som den
+  redan har, annars det som är vanligt för filtypen. Enter efter `{`,
+  `(` eller `[`, och efter `:` i Python och YAML, går in ett steg.
+- **Parentesen som hör ihop** med den vid markören stryks under, om den
+  syns på skärmen.
+
 ## E-post (valfritt)
 
 En e-postklient mot medlemmens egen brevlåda, över IMAP och SMTP.
