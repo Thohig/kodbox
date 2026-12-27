@@ -98,11 +98,11 @@ func (c *chat) partyLines() []string {
 		title += " · " + string(me.Name)
 	}
 	if room < 5 { // bara det nödvändigaste
-		return []string{ansi.Truncate(c.partyStatus(v), width, "…"), ansi.Truncate(c.partyVotes(v), width, "…")}
+		return []string{ansi.Truncate(c.partyStatus(v), width, "…"), ansi.Truncate(c.partyVotes(v, 1)[0], width, "…")}
 	}
 	inner := max(width-4, 10)
 	lines := []string{c.partyStatus(v)}
-	last := c.partyVotes(v)
+	votes := c.partyVotes(v, map[bool]int{true: 3, false: 2}[room >= 10])
 	var middle []string
 	add := func(text string, rows int) {
 		if text == "" {
@@ -116,23 +116,26 @@ func (c *chat) partyLines() []string {
 		middle = append(middle, wrapped...)
 	}
 	playing := v.Got && st.Phase == ormtornet.PhasePlay && me.Status == ormtornet.StatusIn
-	if v.Answer != "" {
-		add(styleError.Render(v.Answer), 2)
-	} else {
-		add(styleKey.Render(strings.Join(v.Happened, " ")), 2)
-	}
 	var ways []string
 	if text := partyWays(st); playing && text != "" {
 		ways = strings.Split(wrap(text, inner), "\n")
 		ways = ways[:min(len(ways), 2)]
 	}
-	free := room - 2 - 1 - 1 - len(middle) - len(ways)
+	left := min(max(room-3-len(votes)-len(ways), 1), 2)
+	if v.Answer != "" {
+		add(styleError.Render(v.Answer), left)
+	} else {
+		add(styleKey.Render(strings.Join(v.Happened, " ")), left)
+	}
+	free := room - 3 - len(votes) - len(middle) - len(ways)
 	if playing && free > 0 {
 		add(joinText(" ", v.Room.Text, v.Room.Here, v.Room.Heard), free)
 	}
 	lines = append(lines, middle...)
 	lines = append(lines, ways...)
-	lines = append(lines, last)
+	for _, line := range votes {
+		lines = append(lines, ansi.Truncate(line, inner, "…"))
+	}
 	return strings.Split(box(title, lines, width), "\n")
 }
 
@@ -208,31 +211,62 @@ func partyWays(st ormtornet.State) string {
 	return strings.Join(out, " ")
 }
 
-func (c *chat) partyVotes(v *party.View) string {
+// partyVotes är vilka som har röstat på vad, en rad per drag och högst rows
+// rader. Det ledande draget står först.
+func (c *chat) partyVotes(v *party.View, rows int) []string {
 	me, _ := v.State.Me()
 	switch {
 	case !v.Got || v.State.Phase != ormtornet.PhasePlay:
-		return styleDim.Render("/torn sluta avslutar.")
+		return []string{styleDim.Render("/torn sluta avslutar.")}
 	case me.Status == ormtornet.StatusOut:
-		return fmt.Sprintf("Ute med %d guld! Väntar på de andra.", max(me.Treasure, 0))
+		return []string{fmt.Sprintf("Ute med %d guld! Väntar på de andra.", max(me.Treasure, 0))}
 	case me.Status != ormtornet.StatusIn:
-		return "Vandraren är död. Väntar på slutet."
-	case v.Chosen != "":
-		return styleGood.Render("Valt: "+voteNames[v.Chosen]) + styleDim.Render(" · väntar på de andra vandrarna")
-	case len(v.Votes) == 0 && me.AI:
-		return "Tornet styr stegen. Rösta så tar ni tillbaka dem."
+		return []string{"Vandraren är död. Väntar på slutet."}
 	case len(v.Votes) == 0:
-		return styleKey.Render("Rösta om draget") + styleDim.Render(" · /karta /vänta /drick")
+		ask := styleKey.Render("Rösta om draget") + styleDim.Render(" · /karta /vänta /drick")
+		if me.AI {
+			ask = "Tornet styr stegen. Rösta så tar ni tillbaka dem."
+		}
+		if len(v.Last) == 0 || rows < 2 {
+			return []string{ask}
+		}
+		var last []string
+		for _, vote := range v.Last {
+			last = append(last, voteNames[vote.Act]+" "+c.voters(vote))
+		}
+		return []string{styleDim.Render("Förra: ") + strings.Join(last, styleDim.Render(" · ")), ask}
 	}
 	var out []string
 	for i, vote := range v.Votes {
-		text := fmt.Sprintf("%s %d (%s)", voteNames[vote.Act], len(vote.Names), strings.Join(vote.Names, ", "))
-		if i == 0 {
-			text = styleGood.Render(text)
+		act := fmt.Sprintf("%s %d", voteNames[vote.Act], len(vote.Names))
+		switch {
+		case i > 0:
+			act = "  " + act
+		case v.Chosen != "":
+			act = styleGood.Render("✓ " + act)
+		default:
+			act = styleGood.Render("▸ " + act)
 		}
-		out = append(out, text)
+		line := act + styleDim.Render(": ") + c.voters(vote)
+		if i < rows {
+			out = append(out, line)
+		} else { // fler drag än rader
+			out[rows-1] += styleDim.Render(" ·") + strings.TrimPrefix(line, " ")
+		}
 	}
-	return "Röster: " + strings.Join(out, " · ")
+	return out
+}
+
+// voters är namnen på dem som röstade på draget, med det egna markerat.
+func (c *chat) voters(vote party.Vote) string {
+	names := make([]string, len(vote.Names))
+	for i, name := range vote.Names {
+		names[i] = name
+		if name == c.env.account.Name {
+			names[i] = styleKey.Render(name)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // partyMap är kartan över det vandraren har sett, exakt rows rader.

@@ -57,6 +57,7 @@ type View struct {
 	Answer   string   // varför det valda draget inte gick
 	Votes    []Vote   // det drag som leder står först
 	Chosen   string   // draget som är skickat
+	Last     []Vote   // rösterna i förra rundan, tomt om ingen röstade
 	Deadline time.Time
 	Lost     bool // förbindelsen är bruten och försöks igen
 }
@@ -394,6 +395,10 @@ func (w *walk) receive(event any) bool {
 		if event.Phase == ormtornet.PhasePlay && (event.Round != v.State.Round || v.State.Phase != event.Phase) {
 			if v.State.Phase == event.Phase && len(w.ballots) == 0 && me.Status == ormtornet.StatusIn {
 				w.silent++
+			}
+			v.Last = nil
+			if v.State.Phase == event.Phase && v.Chosen != "" {
+				v.Last = tally(w.ballots)
 			}
 			w.fresh()
 			v.Answer = ""

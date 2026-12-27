@@ -94,6 +94,7 @@ Du kan också skapa en kod direkt på servern:
 | `/räkna 1250 * 1,25` | Chatten | Räkna ut något |
 | `/python 2**64` | Chatten | Kör en rad Python (om *Köra kod* är påslaget för kontot) |
 | `/film [' ' * x + '>o)' for x in range(30)]` | Chatten | Spela upp bilder som Python ritar (kräver också *Köra kod*) |
+| `/` | Chatten | Visa en ruta med de kommandon som passar det du skriver |
 | `/torn`, `/norr`, `/ta`, `/karta` | Chatten | Vandra ihop i Ormtornet (om *Ormtornet* är påslaget för kontot) |
 | `/fråga Mat? pizza, sushi` | Chatten | Starta en omröstning |
 | `/rösta 1`, `/klar` | Chatten | Rösta, och avsluta sin omröstning |

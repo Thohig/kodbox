@@ -157,40 +157,6 @@ func (c *chat) pythonDone(msg evalDone) tea.Cmd {
 	return cmd
 }
 
-// helpLines är kommandona i chatten, exakt rows rader.
-func helpLines(rows, width int) []string {
-	help := [][2]string{
-		{"/tärning 2t6", "slå tärning. Bara /tärning slår en"},
-		{"/slant", "singla slant"},
-		{"/räkna 1250 * 1,25", "räkna ut. Även 25% av 200 och sqrt(2)"},
-		{"/python 2**64", "kör en rad Python, om du får köra kod"},
-		{"/film ['*'*i for i in range(9)]", "Python som ritar en bild i taget"},
-		{"/torn", "vandra ihop i Ormtornet. /torn sluta"},
-		{"/norr /ta /anfall", "rösta om vandrarens drag. /karta"},
-		{"/fråga Fika? ja, nej", "starta en omröstning"},
-		{"/rösta 1", "rösta, eller ändra din röst"},
-		{"/klar", "avsluta din omröstning"},
-		{"/jag dansar", "visas som * Bo dansar"},
-		{"/vinka /kram Cia", "även /skratta /applådera /buga"},
-		{"", "/dansa /gråt /kaffe"},
-		{"/borta lunch", "visa dig som borta"},
-		{"/skriv", "dölj eller visa ditt skrivande"},
-		{"/kanaler", "alla kanaler, även de dolda"},
-		{"/radera", "ta bort en rad, om du får det"},
-	}
-	var out []string
-	for _, h := range help {
-		out = append(out, ansi.Truncate(styleKey.Render(pad(h[0], 22))+h[1], width, "…"))
-	}
-	if len(out) > rows {
-		out = out[:rows]
-	}
-	for len(out) < rows {
-		out = append(out, "")
-	}
-	return out
-}
-
 // updatePicking är valet i listan över alla kanaler.
 func (c *chat) updatePicking(key tea.KeyPressMsg) {
 	all := c.allChannels()

@@ -272,3 +272,28 @@ func TestFilmInChat(t *testing.T) {
 		t.Errorf("containrar kvar: %v", left)
 	}
 }
+
+// Rutan med kommandon kommer när man skriver / och går när man suddar.
+func TestCommandBoxInChat(t *testing.T) {
+	b := startBBSWith(t, os.Getenv("KODBOX_TEST_SPLIT") != "", nil)
+	_, key := b.member("Bo")
+	for _, size := range [][2]int{{80, 24}, {38, 20}, {80, 12}} {
+		tm := b.dial("x", key, size[0], size[1])
+		tm.expect("KODBOX · Huvudmeny")
+		tm.press("c")
+		tm.expect("Här är det tomt")
+		tm.press("/")
+		tm.expect("/tärning 2t6")
+		if framed := strings.Contains(tm.text(), "Kommandon · "); framed != (size[1] > 12) {
+			t.Errorf("%v: ram %v", size, framed)
+		}
+		tm.show("Rutan")
+		tm.press("rä")
+		tm.expect("/räkna 1250")
+		tm.expectGone("/tärning")
+		tm.press("\x7f\x7f\x7f")
+		tm.expectGone("/räkna")
+		tm.press("\x1b")
+		tm.expect("KODBOX · Huvudmeny")
+	}
+}

@@ -304,7 +304,7 @@ func (c *chat) rows() int {
 	if c.listed() {
 		fixed = 3
 	}
-	return max(c.env.bodyHeight()-fixed-len(c.draftLines())-len(c.partyLines()), 1)
+	return max(c.env.bodyHeight()-fixed-len(c.draftLines())-len(c.partyLines())-len(c.commandLines()), 1)
 }
 
 // replace byter ut en rad som har ändrats eller tagits bort.
@@ -898,7 +898,7 @@ func (c *chat) view() string {
 	if c.selecting || c.picking {
 		input = ""
 	}
-	window = append(append(c.partyLines(), window...), drafts...)
+	window = append(append(append(c.partyLines(), window...), drafts...), c.commandLines()...)
 	body := c.onlineLine() + "\n" + strings.Join(window, "\n")
 	if c.listed() {
 		body = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(c.pane()).Render(strings.Join(window, "\n")),

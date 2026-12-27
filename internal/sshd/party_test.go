@@ -44,12 +44,19 @@ func TestPartyWandering(t *testing.T) {
 	cia.expect("pågår redan")
 	cia.press(strings.Repeat("\x7f", 10))
 
+	// Under en vandring står rösterna först bland kommandona.
+	bo.press("/")
+	bo.expect("slå mot varelsen")
+	bo.show("Kommandon under vandringen")
+	bo.press("\x7f")
+	bo.expectGone("slå mot varelsen")
+
 	// Den som tycker något annat ändrar sig, och draget går när båda är klara.
 	bo.typeLine("/norr")
 	bo.expect("ingen dörr")
 	bo.press(strings.Repeat("\x7f", 10))
 	bo.typeLine("/öster")
-	cia.expect("/öster 1 (Bo)")
+	cia.expect("▸ /öster 1: Bo")
 	bo.expect("/anfall (något blekt")
 	bo.expect("Du gick österut.")
 	bo.typeLine("/karta")
@@ -100,6 +107,11 @@ func TestPartyVotesAndStop(t *testing.T) {
 	cia.typeLine("/öster")
 	dan.typeLine("/öster")
 	dan.expect("Du gick österut.")
+	dan.expect(" · /vänta Bo") // Cia och Dan kan komma fram i vilken ordning som helst
+	if screen := dan.text(); !strings.Contains(screen, "Förra: /öster Cia, Dan") && !strings.Contains(screen, "Förra: /öster Dan, Cia") {
+		t.Errorf("förra rundans röster saknas:\n%s", screen)
+	}
+	dan.show("Rundan efter")
 	if acts := tower.Acts(); acts != "E" {
 		t.Errorf("dragen: %s", acts)
 	}
