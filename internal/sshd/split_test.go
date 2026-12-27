@@ -200,7 +200,18 @@ func TestRestartComesBackToTheSamePlace(t *testing.T) {
 	åsa.press("jag håller på att skr")
 	åsa.expect("> jag håller på att skr")
 	time.Sleep(300 * time.Millisecond)
-	before := åsa.text()
+	// Raden med vilka som är inne ändras när de andra ringer upp, och
+	// hör inte till det som ska vara sig likt.
+	screen := func() string {
+		var lines []string
+		for _, line := range strings.Split(åsa.text(), "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "Inne:") {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	before := screen()
 
 	// De andra står på var sin skärm.
 	who, keys, sysop := b.dial("x", åsaKey, 80, 24), b.dial("x", åsaKey, 80, 24), b.dial("x", sysopKey, 80, 24)
@@ -220,11 +231,12 @@ func TestRestartComesBackToTheSamePlace(t *testing.T) {
 
 	åsa.expect("> jag håller på att skr")
 	time.Sleep(300 * time.Millisecond)
-	if after := åsa.text(); after != before {
+	if after := screen(); after != before {
 		t.Fatalf("skärmen före omstarten:\n%s\noch efter:\n%s", before, after)
 	}
 	for tm, title := range map[*term]string{who: whoTitle, keys: keysTitle, sysop: sysopTitle} {
-		tm.expect(title)
+		// Bara rubriken: det som står till höger om den kan ha ändrats.
+		tm.expect(strings.SplitN(title, "  ", 2)[0])
 	}
 
 	// Raden går att skriva färdigt och skicka.

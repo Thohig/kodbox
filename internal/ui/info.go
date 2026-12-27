@@ -17,6 +17,7 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Olästa syns överallt", "Uppe till höger står det när någon har skrivit i chatten, var du än är. I chatten ser du vilka som är inne just nu."},
 	{"2026-12-27", "Provkör med ett tryck", "Kör projektets kommando, till exempel testerna, i en engångscontainer. Resultatet visas i projektets kanal för alla medlemmar. Ägaren väljer kommandot. Tryck P i ett projekt."},
 	{"2026-12-27", "Köra kod i container", "Kör ett projekts kod i en egen isolerad container, med terminal. Inget nät, och inget förs tillbaka till projektet. Sysop slår på det per medlem. Tryck R i ett projekt."},
 	{"2026-12-27", "E-post", "Läs och skriv e-post från din egen brevlåda med ett applösenord. Kodbox lagrar inga brev. Sysop slår på det per medlem. Tryck E i huvudmenyn."},

@@ -12,6 +12,7 @@ package ui
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -106,6 +107,19 @@ type env struct {
 	account       core.Account // den inloggade; tomt för en gäst
 	client        *hub.Client
 	width, height int
+	unread        int // chattrader från andra som sessionen inte har läst
+}
+
+// countUnread räknar om olästa chattrader från databasen.
+func (e *env) countUnread() {
+	e.unread = 0
+	news, err := e.deps.Core.SinceLast(e.account.ID, 0)
+	if err != nil {
+		return
+	}
+	for _, n := range news {
+		e.unread += n.Unread
+	}
 }
 
 // bodyHeight är höjden som blir över åt skärmen: allt utom rubrik,
@@ -152,6 +166,7 @@ func New(deps Deps, conn Conn) App {
 		return App{env: e, screen: newGuest(e)}
 	}
 	e.account, e.client = *conn.Account, conn.Client
+	e.countUnread()
 	return App{env: e, screen: resume(e, conn.Resume)}
 }
 
@@ -242,11 +257,22 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Quit
 	case navMsg:
 		a.Close()
+		a.env.countUnread() // den gamla skärmen kan ha sparat läsmärken
 		a.screen = msg.open(a.env)
 		if s, ok := a.screen.(interface{ init() tea.Cmd }); ok {
 			return a, s.init()
 		}
 		return a, nil
+	case hub.Posted:
+		// Räknas här i stället för i databasen, så att en chattrad inte
+		// kostar en fråga per inloggad.
+		if msg.AccountID != a.env.account.ID {
+			a.env.unread++
+		}
+	case hub.Deleted, hub.ChannelsChanged, hub.AccountChanged:
+		if a.env.client != nil {
+			a.env.countUnread()
+		}
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return a, hangUp(goodbye(a.env))
@@ -285,13 +311,28 @@ func (a App) View() tea.View {
 func (a App) frame() string {
 	e := a.env
 	left := styleTitle.Render("KODBOX") + styleDim.Render(" · ") + styleBold.Render(a.screen.title())
-	right := ""
+	// Till höger står namnet, och utanför chatten också om det finns
+	// något nytt att läsa där. Det som inte ryms faller bort i tur och
+	// ordning: först orden, sedan namnet.
+	var rights []string
 	if e.client != nil {
-		right = styleAccent.Render(e.account.Name)
+		name := styleAccent.Render(e.account.Name)
+		if _, inChat := a.screen.(*chat); !inChat && e.unread > 0 {
+			word := "nya"
+			if e.unread == 1 {
+				word = "ny"
+			}
+			dot := styleGood.Render(fmt.Sprintf("● %d", e.unread))
+			rights = append(rights, dot+styleGood.Render(" "+word+" i chatten")+"  "+name, dot+"  "+name, dot)
+		}
+		rights = append(rights, name)
 	}
-	gap := e.width - lipgloss.Width(left) - lipgloss.Width(right)
-	if gap < 1 {
-		right, gap = "", 0
+	right, gap := "", 0
+	for _, r := range rights {
+		if g := e.width - lipgloss.Width(left) - lipgloss.Width(r); g >= 1 {
+			right, gap = r, g
+			break
+		}
 	}
 	header := left + strings.Repeat(" ", gap) + right
 	rule := styleDim.Render(strings.Repeat("─", e.width))

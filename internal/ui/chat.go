@@ -30,6 +30,7 @@ const (
 
 // chat är chatten: en kanal i taget, med historik och nya rader i realtid.
 type chat struct {
+	online   []hub.Presence // vilka som är inne, nil = läs om
 	env      *env
 	channels []core.Channel
 	current  int
@@ -269,9 +270,9 @@ func (c *chat) hints() string {
 	return hintLine(hints...)
 }
 
-// rows är höjden på meddelandefönstret: allt utom kanalraden,
-// utkasten, statusraden och inmatningsraden.
-func (c *chat) rows() int { return max(c.env.bodyHeight()-3-len(c.draftLines()), 1) }
+// rows är höjden på meddelandefönstret: allt utom kanalraden, raden
+// med vilka som är inne, utkasten, statusraden och inmatningsraden.
+func (c *chat) rows() int { return max(c.env.bodyHeight()-4-len(c.draftLines()), 1) }
 
 func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -297,6 +298,7 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		return c, nil
 	case hub.PresenceChanged:
+		c.online = nil // läses om när raden ritas
 		c.dropDraftsFromThoseWhoLeft()
 		return c, nil
 	case draftTick:
@@ -670,7 +672,7 @@ func (c *chat) view() string {
 	e := c.env
 	c.render()
 	drafts := c.draftLines()
-	rows := max(e.bodyHeight()-3-len(drafts), 1)
+	rows := max(e.bodyHeight()-4-len(drafts), 1)
 
 	// Håll den valda raden inom fönstret.
 	if c.selecting {
@@ -724,7 +726,38 @@ func (c *chat) view() string {
 		input = ""
 	}
 	window = append(window, drafts...)
-	return c.tabs() + "\n" + strings.Join(window, "\n") + "\n" + status + "\n" + input
+	return c.tabs() + "\n" + c.onlineLine() + "\n" + strings.Join(window, "\n") + "\n" + status + "\n" + input
+}
+
+// onlineLine är raden med vilka som är inne på Kodbox just nu, den som
+// varit inne längst först. De som inte ryms räknas i slutet.
+func (c *chat) onlineLine() string {
+	if c.online == nil {
+		c.online = c.env.deps.Hub.Online()
+	}
+	line, used := styleDim.Render("Inne: "), 6
+	for i, p := range c.online {
+		name, sep := p.Name, ""
+		if i > 0 {
+			sep = ", "
+		}
+		rest := fmt.Sprintf(" +%d", len(c.online)-i)
+		// Namnet ska rymmas, och efter det också räknaren om fler återstår.
+		need := used + len([]rune(sep+name))
+		if i < len(c.online)-1 {
+			need += len([]rune(rest)) - 1
+		}
+		if need > c.env.width && i > 0 {
+			return line + styleDim.Render(rest)
+		}
+		style := styleBold
+		if p.AccountID == c.env.account.ID {
+			style = styleAccent
+		}
+		line += styleDim.Render(sep) + style.Render(name)
+		used += len([]rune(sep + name))
+	}
+	return line
 }
 
 // tabs är kanalraden.
