@@ -417,7 +417,7 @@ func TestEditorIndentAndComment(t *testing.T) {
 	tm.press("\x13")
 	tm.expect("Vad har ändrats?")
 	tm.press("\r")
-	tm.expect("Sparat som commit")
+	tm.expect("Sparat, med syntaxfel på rad 4.")
 	file, err := b.repos.File(p.ID, "main", "a.py")
 	if want := "def f():\n    if x:\n        # y = 1\nslut()\n    # z = (2)\n"; err != nil || file.Text != want {
 		t.Fatalf("filen: %q, väntade %q, %v", file.Text, want, err)

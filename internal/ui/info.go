@@ -17,6 +17,7 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Kodkontroll för Python", "Editorn visar de vanligaste syntaxfelen i Python när du slutar skriva. Ctrl+N går till felet, och frågar annars riktiga Python i en container."},
 	{"2026-12-27", "Provkör från editorn", "Ctrl+P kör projektets kommando med det du inte har sparat än, och visar resultatet under koden bara för dig. Ctrl+N går till nästa fel."},
 	{"2026-12-27", "Hitta i projektet", "Editorn fyller i ord med Tab, listar filens funktioner med Ctrl+T, går till definitionen med Ctrl+D och söker i alla filer. Ctrl+Q visar alla tangenter."},
 	{"2026-12-27", "Kodkontroll för Go", "Editorn visar syntaxfel i Go-filer när du slutar skriva. Ctrl+N går till nästa fel och Ctrl+L formaterar som gofmt."},

@@ -308,7 +308,7 @@ var editorKeys = [][2]string{
 	{"", ""},
 	{"Ctrl+P", "Provkör projektet med det osparade"},
 	{"Ctrl+O", "Hela utskriften från provkörningen"},
-	{"Ctrl+N", "Nästa fel"},
+	{"Ctrl+N", "Nästa fel. I Python kontrolleras först hela filen"},
 	{"Ctrl+L", "Formatera Go"},
 }
 

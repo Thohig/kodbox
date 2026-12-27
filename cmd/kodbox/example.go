@@ -24,6 +24,8 @@ var examples = map[string]example{
 	exampleName: {"Exempelprojekt: samma hälsning i tre språk", "Hello, world!", "", exampleFiles},
 	"go-grunder": {"Exempelprojekt: grunderna i Go, en lektion per fil", "Grunderna i Go",
 		"go test ./... && go run .", goExampleFiles},
+	"python-grunder": {"Exempelprojekt: grunderna i Python, en lektion per fil", "Grunderna i Python",
+		"python3 -m unittest && python3 main.py", pythonExampleFiles},
 }
 
 // exampleFiles är exempelprojektets innehåll: samma hälsning i tre
@@ -99,7 +101,7 @@ echo "Hej, ${1:-världen}!"
 // anges blir ägare, och alla andra konton får läsrätt.
 func cmdExample(cfg config.Config, app *core.Core, repos *repo.Store, args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("skriv: kodbox example <ägare> [hello-world eller go-grunder], t.ex. kodbox example Stefan go-grunder")
+		return fmt.Errorf("skriv: kodbox example <ägare> [hello-world, go-grunder eller python-grunder], t.ex. kodbox example Stefan go-grunder")
 	}
 	name := exampleName
 	if len(args) == 2 {
@@ -107,7 +109,7 @@ func cmdExample(cfg config.Config, app *core.Core, repos *repo.Store, args []str
 	}
 	ex, ok := examples[name]
 	if !ok {
-		return fmt.Errorf("det finns inget exempelprojekt som heter %s. Välj hello-world eller go-grunder", name)
+		return fmt.Errorf("det finns inget exempelprojekt som heter %s. Välj hello-world, go-grunder eller python-grunder", name)
 	}
 	owner, err := app.AccountFromServer(args[0])
 	if err != nil {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"path"
 	"strings"
@@ -58,8 +59,9 @@ type editor struct {
 	comp      completion
 	pick      *picker
 	pager     pager
-	run       *draftRun // provkörningen som visas under koden
-	trail     []place   // platser att gå tillbaka till
+	python    context.CancelFunc // avbryter frågan till Python, nil = ingen är på väg
+	run       *draftRun          // provkörningen som visas under koden
+	trail     []place            // platser att gå tillbaka till
 }
 
 // editable säger om texten går att redigera här: bara vanlig text. En
@@ -145,6 +147,9 @@ func (ed *editor) close() {
 	if !ed.closed {
 		ed.closed = true
 		ed.run.stop()
+		if ed.python != nil {
+			ed.python()
+		}
 		ed.env.deps.Docs.Leave(ed.room, ed.id)
 	}
 }
@@ -249,6 +254,9 @@ func (ed *editor) handle(msg tea.Msg) (screen, tea.Cmd) {
 		case editorMessage, editorFind, editorReplace, editorGoto:
 			return ed, ed.typeInput(msg)
 		}
+		return ed, nil
+	case pythonDone:
+		ed.finishPython(msg)
 		return ed, nil
 	case draftDone:
 		ed.finishRun(msg)

@@ -34,6 +34,20 @@ type Problem struct {
 // IsGo säger om filen är Go-kod.
 func IsGo(name string) bool { return fileType(name) == "go" }
 
+// CanCheck säger om det finns en kodkontroll för filen.
+func CanCheck(name string) bool { return IsGo(name) || IsPython(name) }
+
+// Check ger syntaxfelen i texten, om filens språk har en kodkontroll.
+func Check(name, text string) []Problem {
+	switch {
+	case IsGo(name):
+		return CheckGo(text)
+	case IsPython(name):
+		return CheckPython(text)
+	}
+	return nil
+}
+
 // CheckGo ger syntaxfelen i texten, högst ett tiotal. Bara syntaxen
 // kontrolleras, inte typer eller om namn finns.
 func CheckGo(text string) (problems []Problem) {
@@ -88,11 +102,12 @@ func FormatGo(text string) (formatted string, err error) {
 
 // Problems ger syntaxfelen i dokumentet och versionen de gäller för.
 // Kontrollen görs högst en gång per version, hur många som än tittar.
-func (d *Doc) Problems() ([]Problem, int64) {
+// name är filens namn, som avgör språket.
+func (d *Doc) Problems(name string) ([]Problem, int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.checked || d.checkedVersion != d.version {
-		d.problems, d.checkedVersion, d.checked = CheckGo(d.text()), d.version, true
+		d.problems, d.checkedVersion, d.checked = Check(name, d.text()), d.version, true
 	}
 	return d.problems, d.checkedVersion
 }

@@ -21,6 +21,7 @@ type checker struct {
 	version int64 // texten som väntar på kontroll, eller är kontrollerad
 	done    bool
 	found   []edit.Problem
+	asked   bool // felen kommer från riktiga Python
 }
 
 // checkTick kommer när texten kan ha varit orörd tillräckligt länge.
@@ -30,8 +31,11 @@ type checkTick struct {
 }
 
 func (ed *editor) checkNow() {
-	if edit.IsGo(ed.room.Key.Path) {
-		ed.check.found, ed.check.version = ed.room.Problems()
+	if edit.CanCheck(ed.room.Key.Path) {
+		if ed.check.asked && ed.check.version == ed.room.Version() {
+			return // Python har redan svarat om just den här texten
+		}
+		ed.check.found, ed.check.version = ed.room.Problems(ed.room.Key.Path)
 		ed.check.done = true
 	}
 }
@@ -46,7 +50,7 @@ func (ed *editor) update(msg tea.Msg) (screen, tea.Cmd) {
 		return ed, nil
 	}
 	next, cmd := ed.handle(msg)
-	if version := ed.room.Version(); version != ed.check.version && edit.IsGo(ed.room.Key.Path) {
+	if version := ed.room.Version(); version != ed.check.version && edit.CanCheck(ed.room.Key.Path) {
 		ed.check = checker{version: version}
 		wait := tea.Tick(checkDelay, func(time.Time) tea.Msg { return checkTick{ed, version} })
 		cmd = tea.Batch(cmd, wait)
@@ -88,20 +92,21 @@ func (ed *editor) problemLine(problems []edit.Problem, line int) string {
 // nextProblem går till nästa syntaxfel, eller om det inte finns något
 // till nästa plats i utskriften från en provkörning.
 func (ed *editor) nextProblem() tea.Cmd {
-	if edit.IsGo(ed.room.Key.Path) {
-		ed.checkNow()
-	}
+	ed.checkNow()
 	if len(ed.problems()) == 0 {
 		if cmd, ok := ed.nextPlace(); ok {
 			return cmd
 		}
 	}
-	if !edit.IsGo(ed.room.Key.Path) {
+	if !edit.CanCheck(ed.room.Key.Path) {
 		ed.message, ed.good = "Inga fel att gå till. Ctrl+P provkör.", true
 		return nil
 	}
 	problems := ed.problems()
 	if len(problems) == 0 {
+		if edit.IsPython(ed.room.Key.Path) && !ed.check.asked {
+			return ed.askPython()
+		}
 		ed.message, ed.good = "Inga syntaxfel.", true
 		return nil
 	}
@@ -139,10 +144,8 @@ func (ed *editor) format() {
 // brokenLine är raden med det första syntaxfelet i texten, från ett.
 // Noll är att det inte finns något.
 func (ed *editor) brokenLine(text string) int {
-	if edit.IsGo(ed.room.Key.Path) {
-		if problems := edit.CheckGo(text); len(problems) > 0 {
-			return problems[0].Pos.Line + 1
-		}
+	if problems := edit.Check(ed.room.Key.Path, text); len(problems) > 0 {
+		return problems[0].Pos.Line + 1
 	}
 	return 0
 }

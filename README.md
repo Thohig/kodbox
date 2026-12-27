@@ -163,7 +163,7 @@ startar git själv med arkivets sökväg. Dessutom gäller:
 med en första commit. Kontot du anger blir ägare och alla andra konton får
 läsrätt. `kodbox example <ägare> go-grunder` skapar i stället ett projekt
 som visar grunderna i Go, en lektion per fil, med tester och färdigt
-kör-kommando.
+kör-kommando. `python-grunder` är detsamma för Python.
 
 ## Funktioner per medlem
 
@@ -192,7 +192,7 @@ gateway                     starta bara växeln som håller SSH-linjerna
 backend                     starta Kodbox bakom växeln
 sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
 invite                      skapa en inbjudningskod
-example <ägare> [projekt]   skapa exempelprojektet hello-world eller go-grunder
+example <ägare> [projekt]   skapa hello-world, go-grunder eller python-grunder
 archive-example <konto>     lägg exempelfiler i filarkivet
 migrate                     kör databasmigreringar och visa version
 backup [mapp eller fil]     skriv en kopia av databasen, projektens kod och filarkivet
@@ -266,7 +266,7 @@ filen öppen ser samma text och varandras markörer.
 | Ctrl+O | Hela utskriften från provkörningen |
 | Ctrl+U (även Ctrl+/) | Kommentera raden eller ta bort kommentaren, och gå till nästa |
 | Ctrl+L | Formatera Go som gofmt |
-| Ctrl+N (även F8) | Nästa syntaxfel i Go, eller nästa fel i utskriften |
+| Ctrl+N (även F8) | Nästa syntaxfel i Go och Python, eller nästa fel i utskriften |
 | Ctrl+Q (även F1) | Visa alla tangenter |
 | Alt+↑, Alt+↓ | Flytta raden |
 | Ctrl+K | Ta bort raden |
@@ -287,6 +287,13 @@ filen öppen ser samma text och varandras markörer.
   längst ner, med Gos egna ord. Bara syntaxen kontrolleras: fel typer,
   oanvända variabler och namn som inte finns syns först när man kör
   koden. Kontrollen körs i Kodbox och kör inget av koden.
+- **Kodkontroll för Python** görs i två steg. Medan man skriver letar
+  Kodbox själv efter det vanligaste: parenteser och citattecken som inte
+  stängs, fel indrag, glömda kolon och `=` i stället för `==`. Den visar
+  ett fel i taget och missar en del. När den inte hittar något frågar
+  Ctrl+N riktiga Python i en engångscontainer, som tolkar filen utan att
+  köra den. Det kräver funktionen Köra kod; utan den får man bara det
+  första steget.
 - **Provkör utkastet.** Ctrl+P kör projektets kommando på grenens senaste
   commit, med allt osparat på grenen ovanpå, även det andra håller på
   med. Rubriken säger hur många osparade filer som kom med. Resultatet

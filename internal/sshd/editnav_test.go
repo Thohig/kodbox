@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -222,4 +223,56 @@ func TestDraftRun(t *testing.T) {
 		}
 	}
 	tm.waitFor(func() bool { entries, _ := os.ReadDir(filepath.Join(dir, "c")); return len(entries) == 0 })
+}
+
+func TestEditorPythonCheck(t *testing.T) {
+	if exec.Command("python3", "-c", "").Run() != nil {
+		t.Skip("python3 finns inte")
+	}
+	b, dir := boxBBS(t, 1)
+	p, bo, _ := navProject(t, b)
+	if _, _, err := b.repos.WriteFile(p.ID, changeFor("a.py", "def f(x):\n    return x\n", "")); err != nil {
+		t.Fatal(err)
+	}
+	key := newSigner(t)
+	code, err := b.core.CreateKeyCode(bo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm := b.dial("x", key, 80, 24)
+	tm.expect("Kod:")
+	tm.typeLine(code)
+	openEditorAt(tm, "a.py")
+
+	// Den snabba kontrollen klagar av sig själv.
+	tm.press("print((1)\r")
+	tm.expect("Rad 1: '(' was never closed")
+	tm.show("Python, snabb kontroll")
+	tm.press("\x0e") // Ctrl+N
+	tm.expect("rad 1, kol 6")
+	tm.press("\x1b[F)")
+	tm.expectGone("was never closed")
+
+	// Utan rätt att köra kod finns bara den snabba kontrollen.
+	tm.press("\x0e")
+	tm.expect("Den snabba kontrollen hittar inga syntaxfel.")
+	b.core.SetFeature(b.sysop.ID, bo.ID, core.FeatureRun, true)
+	tm.press("\x0e")
+	tm.expect("Python hittar inga syntaxfel.")
+
+	// Ett fel som bara riktiga Python ser. Koden körs aldrig.
+	tm.press("\x1b[1;5F")
+	tm.press("open('spår', 'w')\rx = 'å' 1\r")
+	tm.expect("x = 'å' 1")
+	tm.press("\x0e")
+	tm.expect("Rad 5: invalid syntax")
+	tm.expect("rad 5, kol 9")
+	tm.show("Python, hela kontrollen")
+	if found, _ := filepath.Glob(filepath.Join(dir, "c", "*", "work", "sp*")); len(found) != 0 {
+		t.Fatalf("koden kördes: %v", found)
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, "log"))
+	if !strings.Contains(string(log), "python3 -I -c") || !strings.Contains(string(log), "--network none") {
+		t.Fatalf("containern:\n%s", log)
+	}
 }
