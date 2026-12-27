@@ -16,6 +16,7 @@ type Channel struct {
 	Name      string
 	Topic     string
 	ProjectID int64 // 0 = en vanlig kanal som alla ser
+	Quiet     bool  // ett projekts kanal där inget har hänt på ett dygn; sätts bara av Channels
 }
 
 // visibleChannels är villkoret för kanalerna ett konto ser: de vanliga,
@@ -59,14 +60,20 @@ type Message struct {
 	ChannelID int64
 	AccountID int64
 	Author    string
+	Kind      Kind
 	Body      string // tomt när raden är borttagen
 	Detail    string // rader som visas under raden, till exempel en körnings utskrift
 	At        time.Time
 	Deleted   bool
 }
 
+// quietAfter är hur länge ett projekts kanal kan stå utan nya rader eller
+// körningar innan den räknas som tyst.
+const quietAfter = 24 * time.Hour
+
 // Channels listar kanalerna aktören ser: de vanliga först, sedan
-// kanalerna för aktörens projekt.
+// kanalerna för aktörens projekt. Quiet är satt för dem som gränssnittet
+// kan dölja.
 func (c *Core) Channels(actorID int64) ([]Channel, error) {
 	if _, err := c.active(c.db, actorID); err != nil {
 		return nil, err
@@ -75,8 +82,11 @@ func (c *Core) Channels(actorID int64) ([]Channel, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db.Query(`SELECT c.id, c.name, c.topic, COALESCE(c.project_id, 0) FROM channels c
-		WHERE `+visibleChannels+` ORDER BY c.project_id IS NOT NULL, c.id`, actorID, projects)
+	rows, err := c.db.Query(`SELECT c.id, c.name, c.topic, COALESCE(c.project_id, 0),
+		       c.project_id IS NOT NULL AND c.created_at <= ?3 AND NOT EXISTS (
+		           SELECT 1 FROM messages m WHERE m.channel_id = c.id AND m.created_at > ?3)
+		FROM channels c
+		WHERE `+visibleChannels+` ORDER BY c.project_id IS NOT NULL, c.id`, actorID, projects, c.now().Add(-quietAfter).Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +94,7 @@ func (c *Core) Channels(actorID int64) ([]Channel, error) {
 	var list []Channel
 	for rows.Next() {
 		var ch Channel
-		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Topic, &ch.ProjectID); err != nil {
+		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Topic, &ch.ProjectID, &ch.Quiet); err != nil {
 			return nil, err
 		}
 		list = append(list, ch)
@@ -128,6 +138,12 @@ func (c *Core) CreateChannel(actorID int64, name, topic string) (Channel, error)
 // Post sparar en chattrad och skickar ut den till dem som är inne.
 // Texten rensas från styrkoder innan den sparas.
 func (c *Core) Post(actorID, channelID int64, text string) (Message, error) {
+	return c.post(actorID, channelID, KindText, text, "", nil)
+}
+
+// post skriver en rad av det givna slaget. extra körs i samma
+// transaktion när raden har fått sitt nummer; ger den fel skrivs inget.
+func (c *Core) post(actorID, channelID int64, kind Kind, text, detail string, extra func(tx *sql.Tx, messageID int64) error) (Message, error) {
 	actor, err := c.active(c.db, actorID)
 	if err != nil {
 		return Message{}, err
@@ -146,14 +162,22 @@ func (c *Core) Post(actorID, channelID int64, text string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	now := c.now()
-	res, err := c.db.Exec(`INSERT INTO messages (channel_id, account_id, body, created_at) VALUES (?, ?, ?, ?)`,
-		channelID, actorID, body, now.Unix())
+	m := Message{ChannelID: channelID, AccountID: actorID, Author: actor.Name, Kind: kind, Body: body, Detail: detail, At: time.Unix(c.unix(), 0)}
+	err = c.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO messages (channel_id, account_id, kind, body, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			channelID, actorID, kind, body, detail, m.At.Unix())
+		if err != nil {
+			return err
+		}
+		m.ID, _ = res.LastInsertId()
+		if extra != nil {
+			return extra(tx, m.ID)
+		}
+		return nil
+	})
 	if err != nil {
 		return Message{}, err
 	}
-	id, _ := res.LastInsertId()
-	m := Message{ID: id, ChannelID: channelID, AccountID: actorID, Author: actor.Name, Body: body, At: time.Unix(now.Unix(), 0)}
 	c.opts.Notifier.MessagePosted(m, audience)
 	return m, nil
 }
@@ -162,7 +186,8 @@ const messageQuery = `
 	SELECT m.id, m.channel_id, m.account_id, a.name,
 	       CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END,
 	       m.created_at, m.deleted_at IS NOT NULL,
-	       CASE WHEN m.deleted_at IS NULL THEN m.detail ELSE '' END
+	       CASE WHEN m.deleted_at IS NULL THEN m.detail ELSE '' END,
+	       CASE WHEN m.deleted_at IS NULL THEN m.kind ELSE '' END
 	FROM messages m JOIN accounts a ON a.id = m.account_id `
 
 func scanMessages(rows *sql.Rows) ([]Message, error) {
@@ -171,7 +196,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 	for rows.Next() {
 		var m Message
 		var at int64
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted, &m.Detail); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted, &m.Detail, &m.Kind); err != nil {
 			return nil, err
 		}
 		m.At = time.Unix(at, 0)
@@ -246,7 +271,7 @@ func (c *Core) DeleteMessage(actorID, messageID int64) error {
 		}
 		var at int64
 		err := tx.QueryRow(messageQuery+`WHERE m.id = ?`, messageID).
-			Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted, &m.Detail)
+			Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Deleted, &m.Detail, &m.Kind)
 		if errors.Is(err, sql.ErrNoRows) {
 			// Utan en rad att peka på avgör rollen vad svaret blir, så
 			// att en medlem inte kan ta reda på vilka rader som finns.
@@ -278,7 +303,7 @@ func (c *Core) DeleteMessage(actorID, messageID int64) error {
 		return c.audit(tx, &actorID, "message.delete", "#"+strconv.FormatInt(messageID, 10), "skriven av "+m.Author)
 	})
 	if err == nil {
-		m.Body, m.Detail, m.Deleted = "", "", true
+		m.Kind, m.Body, m.Detail, m.Deleted = "", "", "", true
 		c.opts.Notifier.MessageDeleted(m, audience)
 	}
 	return err
@@ -389,7 +414,7 @@ func (c *Core) RecentMessages(actorID int64, limit int) ([]RecentMessage, error)
 		return nil, err
 	}
 	rows, err := c.db.Query(`
-		SELECT m.id, m.channel_id, m.account_id, a.name, m.body, m.created_at, c.name,
+		SELECT m.id, m.channel_id, m.account_id, a.name, m.kind, m.body, m.created_at, c.name,
 		       m.id > COALESCE(r.last_read_id, 0) AND m.account_id <> ?1
 		FROM messages m
 		JOIN accounts a ON a.id = m.account_id
@@ -405,7 +430,7 @@ func (c *Core) RecentMessages(actorID int64, limit int) ([]RecentMessage, error)
 	for rows.Next() {
 		var m RecentMessage
 		var at int64
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Channel, &m.Unread); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Kind, &m.Body, &at, &m.Channel, &m.Unread); err != nil {
 			return nil, err
 		}
 		m.At = time.Unix(at, 0)

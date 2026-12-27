@@ -32,6 +32,8 @@ func doing(s screen) string {
 		return "är på GitHub"
 	case *archive:
 		return "i filarkivet"
+	case *board:
+		return "vid anslagstavlan"
 	case *mailbox:
 		return "läser post"
 	case *doors:

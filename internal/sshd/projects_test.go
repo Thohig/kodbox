@@ -185,7 +185,8 @@ func TestSysopFeaturesAndProjects(t *testing.T) {
 	}
 	tm.press("f")
 	tm.expect("Funktioner för Bo")
-	for _, want := range []string{"Projekt  på", "GitHub   av", "E-post   av"} {
+	pad := func(s string) string { return fmt.Sprintf("%-24s", s) }
+	for _, want := range []string{pad("Projekt") + "på", pad("GitHub") + "av", pad("E-post") + "av"} {
 		tm.expect(want)
 	}
 	tm.show("Funktioner")
@@ -232,7 +233,7 @@ func TestMenuBoxes(t *testing.T) {
 	tm.never("…") // inget i rutorna är kapat
 	tm.press("i")
 	tm.expect("Igång")
-	tm.press("\x1b[6~")
+	tm.press("\x1b[6~\x1b[6~")
 	tm.expect("Hitta i projektet")
 	tm.show("Info")
 	tm.press("\x1b")

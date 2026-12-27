@@ -77,6 +77,7 @@ Du kan också skapa en kod direkt på servern:
 | Tangent | Var | Vad |
 |---|---|---|
 | **C** | Huvudmenyn | Chatt |
+| **A** | Huvudmenyn | Anslagstavlan |
 | **P** | Huvudmenyn | Projekt (om funktionen är påslagen för kontot) |
 | **O** | Huvudmenyn | Ormtornet (om spelet är påslaget på servern) |
 | **V** | Huvudmenyn | Vilka som är inne just nu, och vad de gör. **P** slår på pling |
@@ -88,6 +89,13 @@ Du kan också skapa en kod direkt på servern:
 | PgUp/PgDn, ↑↓ | Chatten | Bläddra i historiken |
 | Ctrl+T eller `/skriv` | Chatten | Dölj eller visa ditt skrivande för andra |
 | `/borta` eller `/borta lunch` | Chatten | Visa dig som borta, med eller utan orsak, tills nästa tangent |
+| `/tärning`, `/tärning 2t6+3` | Chatten | Slå tärning |
+| `/slant` | Chatten | Singla slant |
+| `/fråga Mat? pizza, sushi` | Chatten | Starta en omröstning |
+| `/rösta 1`, `/klar` | Chatten | Rösta, och avsluta sin omröstning |
+| `/jag dansar`, `/kram Cia` | Chatten | Visa vad du gör: `* Bo dansar` |
+| `/kanaler` | Chatten | Välj bland alla kanaler, även de dolda |
+| `/hjälp` | Chatten | Alla kommandon |
 | `/radera` | Chatten | Välj en rad att ta bort (bara sysop) |
 | Esc | Överallt | Tillbaka |
 | Ctrl+C | Överallt | Lägg på |
@@ -98,12 +106,35 @@ När du trycker Enter blir det en vanlig rad. Utkast sparas aldrig, så det du
 suddar finns ingenstans efteråt, men det har hunnit synas. Vill du inte det
 trycker du Ctrl+T eller skriver `/skriv`. Valet sparas på kontot.
 
-**Vilka som är inne och vad som är nytt.** Överst i chatten står vilka som
-är inne just nu. Utanför chatten visar sidhuvudet hur många chattrader från
+**Vilka som är inne och vad som är nytt.** Till höger i chatten står vilka som
+är inne just nu, och sist de som är borta, med orsaken om de har sagt någon. I
+en terminal smalare än 80 tecken står namnen på en rad överst i stället. Utanför chatten visar sidhuvudet hur många chattrader från
 andra du inte har läst. Den som inte har tryckt på en tangent på tio minuter
 (`away_minutes` i konfigen) visas som borta, och den som är inne från flera
 enheter först när alla är stilla. `/borta` gör det direkt. Första tangenten
 tar en tillbaka, och chatten säger då hur många rader som kom under tiden.
+
+**Tärning, slant och omröstningar.** Servern slår tärningen och singlar
+slanten, så raden börjar med `[tärning]` eller `[slant]`. En sådan rad går
+inte att skriva själv: det man skriver efter `/jag` börjar alltid med en
+stjärna. I en omröstning har varje konto en röst, som går att ändra. Bara
+antalet röster visas, inte vem som röstade på vad. Det kan pågå en omröstning
+i varje kanal, och efter ett dygn går det inte längre att rösta. Utan svar
+efter frågan blir det ja och nej, och `/fråga Pizza eller sushi?` fungerar
+också.
+
+**Tysta projektkanaler** döljs i kanalraden när ingen har skrivit och inget
+har körts där på ett dygn. De kommer tillbaka så fort något händer, och en
+kanal med olästa rader döljs aldrig. `/kanaler` visar alla, och **K** i ett
+projekt öppnar dess kanal som vanligt.
+
+**Anslagstavlan.** Under **A** finns lappar som alla ser och kan svara på.
+Den med senaste svaret ligger överst. Var och en ändrar och tar bort sitt
+eget. Sysop kan ta bort allas, vilket loggas, och fästa högst tre lappar
+överst. En ny lapp ger en rad i den första kanalen i chatten, men ett svar gör
+det inte. Efter 90 dagar utan svar flyttas lappen till de gamla (**G**), där
+den går att läsa, söka fram (**/**) och svara på. Inget raderas av sig självt.
+Sysop kan stänga av *Skriva på anslagstavlan* för ett konto; läsa kan alla.
 
 **Pling.** Med **P** under **V** ger terminalen en signal när någon annan
 ringer upp. Det är avstängt från början, och valet sparas på kontot. Om det
@@ -121,7 +152,9 @@ för att läsa: tryck **C** för att svara, och det är först i chatten som
 raderna räknas som lästa. Programkörningar visas inte i rutan, bara i
 projektets kanal och under Provkör. Under den står servern (operativsystem,
 processor, minne och ledigt på disken) och de senast tillagda funktionerna,
-och därunder vädret, om det är påslaget på servern.
+därunder vädret, om det är påslaget på servern, och sist de senaste lapparna
+på anslagstavlan. Får den rutan inte plats i en låg eller smal terminal står
+lappar med något nytt under "Sedan sist".
 
 Under hälsningen står vad de andra som är inne gör, till exempel "Cia
 chattar · Bo i Ormtornet". Alla ser det, även i en smal terminal. Där står

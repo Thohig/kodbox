@@ -312,7 +312,7 @@ func (s *sysop) viewFeatures() string {
 	var b strings.Builder
 	b.WriteString(styleTitle.Render("Funktioner för "+target.Name) + "\n\n")
 	for i, f := range s.features {
-		marker, name := "  ", fmt.Sprintf("%-8s", f.Name)
+		marker, name := "  ", fmt.Sprintf("%-23s", f.Name)
 		if i == s.featureIndex {
 			marker, name = styleKey.Render("› "), styleBold.Render(name)
 		}

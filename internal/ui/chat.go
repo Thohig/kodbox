@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -58,8 +59,13 @@ type chat struct {
 	// session. draftSent är det senaste vi själva har visat för de andra,
 	// och draftTimer säger att en uppdatering redan är på väg.
 	drafts     map[int64]draft
-	audience   []int64 // vilka som får se kanalen, nil = alla
-	moderator  bool    // får ta bort rader i kanalen
+	audience   []int64        // vilka som får se kanalen, nil = alla
+	moderator  bool           // får ta bort rader i kanalen
+	help       bool           // visar kommandona
+	hidden     []core.Channel // projektens kanaler där inget har hänt på ett tag
+	wanted     int64          // en dold kanal man har öppnat och som därför visas
+	picking    bool           // väljer kanal i listan över alla
+	pick       int
 	draftSent  string
 	draftTimer bool
 
@@ -99,6 +105,7 @@ func openChat(e *env, channelID int64) *chat {
 	for _, n := range news {
 		c.unread[n.Channel.ID] = n.Unread
 	}
+	c.wanted = channelID
 	c.loadChannels()
 	start, found := 0, false
 	for i, ch := range c.channels {
@@ -164,8 +171,17 @@ func (c *chat) loadChannels() {
 		c.message = err.Error()
 		return
 	}
-	c.channels = channels
-	for i, ch := range channels {
+	// Tysta projektkanaler döljs, men aldrig en med något oläst eller den
+	// man står i eller har bett om att få se.
+	c.channels, c.hidden = nil, nil
+	for _, ch := range channels {
+		if ch.Quiet && c.unread[ch.ID] == 0 && ch.ID != currentID && ch.ID != c.wanted {
+			c.hidden = append(c.hidden, ch)
+			continue
+		}
+		c.channels = append(c.channels, ch)
+	}
+	for i, ch := range c.channels {
 		if ch.ID == currentID {
 			c.current = i
 		}
@@ -252,6 +268,9 @@ func (c *chat) flushRead() {
 func (c *chat) title() string { return "Chatt #" + c.channel().Name }
 
 func (c *chat) hints() string {
+	if c.picking {
+		return hintLine(hint("↑↓", "välj kanal"), hint("Enter", "öppna"), hint("Esc", "avbryt"))
+	}
 	if c.selecting {
 		return hintLine(hint("↑↓", "välj rad"), hint("Enter", "ta bort"), hint("Esc", "avbryt"))
 	}
@@ -259,7 +278,7 @@ func (c *chat) hints() string {
 	if c.env.narrow() {
 		return hintLine(append(hints, hint("↑↓", "bläddra"))...)
 	}
-	hints = append(hints, hint("PgUp/PgDn", "bläddra"))
+	hints = append(hints, hint("PgUp/PgDn", "bläddra"), styleKey.Render("/hjälp"))
 	if c.env.account.HideTyping {
 		hints = append(hints, hint("Ctrl+T", "visa skrivande"))
 	} else {
@@ -273,7 +292,22 @@ func (c *chat) hints() string {
 
 // rows är höjden på meddelandefönstret: allt utom kanalraden, raden
 // med vilka som är inne, utkasten, statusraden och inmatningsraden.
-func (c *chat) rows() int { return max(c.env.bodyHeight()-4-len(c.draftLines()), 1) }
+func (c *chat) rows() int {
+	fixed := 4 // kanalraden, vilka som är inne, status och inmatning
+	if c.listed() {
+		fixed = 3
+	}
+	return max(c.env.bodyHeight()-fixed-len(c.draftLines()), 1)
+}
+
+// replace byter ut en rad som har ändrats eller tagits bort.
+func (c *chat) replace(m core.Message) {
+	for i := range c.messages {
+		if c.messages[i].ID == m.ID {
+			c.messages[i], c.linesDirty = m, true
+		}
+	}
+}
 
 func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -281,12 +315,10 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 		c.posted(msg.Message)
 		return c, nil
 	case hub.Deleted:
-		for i := range c.messages {
-			if c.messages[i].ID == msg.ID {
-				c.messages[i] = msg.Message
-				c.linesDirty = true
-			}
-		}
+		c.replace(msg.Message)
+		return c, nil
+	case hub.Changed:
+		c.replace(msg.Message)
 		return c, nil
 	case hub.ChannelsChanged, hub.AccountChanged:
 		c.channelsChanged()
@@ -317,6 +349,14 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if c.good {
 			c.message, c.good = "", false
+		}
+		if c.help {
+			c.help = false // tangenten stänger bara listan
+			return c, nil
+		}
+		if c.picking {
+			c.updatePicking(msg)
+			return c, nil
 		}
 		if c.selecting {
 			return c.updateSelecting(msg)
@@ -462,7 +502,7 @@ func (c *chat) draftLine(d draft) string {
 	const cursor = "▌"
 	label := d.Name + " skriver: "
 	text := d.Text
-	if room := c.env.width - lipgloss.Width(label) - lipgloss.Width(cursor); lipgloss.Width(text) > room {
+	if room := c.width() - lipgloss.Width(label) - lipgloss.Width(cursor); lipgloss.Width(text) > room {
 		r := []rune(text)
 		for len(r) > 0 && lipgloss.Width(string(r))+1 > room {
 			r = r[1:]
@@ -475,6 +515,10 @@ func (c *chat) draftLine(d draft) string {
 // posted tar emot en ny rad från hubben, även ens egna.
 func (c *chat) posted(m core.Message) {
 	if m.ChannelID != c.channel().ID {
+		// En dold kanal kommer tillbaka när något händer i den.
+		if slices.ContainsFunc(c.hidden, func(ch core.Channel) bool { return ch.ID == m.ChannelID }) {
+			defer c.loadChannels()
+		}
 		if m.AccountID != c.env.account.ID {
 			c.unread[m.ChannelID]++
 		}
@@ -484,7 +528,7 @@ func (c *chat) posted(m core.Message) {
 	c.linesDirty = true
 	if c.offset > 0 {
 		// Står man uppbläddrad ska texten inte hoppa när det kommer nytt.
-		c.offset += len(c.messageLines(m, c.env.width, false))
+		c.offset += len(c.messageLines(m, c.width(), false))
 	}
 	if c.offset == 0 && !c.selecting {
 		if extra := len(c.messages) - chatKeep; extra > 0 {
@@ -522,6 +566,14 @@ func (c *chat) send() (screen, tea.Cmd) {
 	case "/skriv": // samma som Ctrl+T, för terminaler utan Ctrl
 		c.input.Reset()
 		return c.toggleTyping()
+	case "/kanaler":
+		c.input.Reset()
+		c.picking, c.pick, c.message = true, c.current, ""
+		return c, nil
+	case "/hjälp", "/hjalp", "/?":
+		c.input.Reset()
+		c.help, c.message = true, ""
+		return c, nil
 	}
 	if command, reason, _ := strings.Cut(text, " "); command == "/borta" {
 		c.input.Reset()
@@ -535,7 +587,7 @@ func (c *chat) send() (screen, tea.Cmd) {
 		c.message, c.good = "Borta. En tangent tar dig tillbaka.", true
 		return c, nil
 	}
-	if _, err := c.env.deps.Core.Post(c.env.account.ID, c.channel().ID, text); err != nil {
+	if err := c.post(text); err != nil {
 		// Texten står kvar så att man kan försöka igen.
 		var cmd tea.Cmd
 		c.message, cmd = fail(err)
@@ -589,7 +641,7 @@ func (c *chat) updateSelecting(key tea.KeyPressMsg) (screen, tea.Cmd) {
 
 // render bryter om raderna när något har ändrats eller bredden är ny.
 func (c *chat) render() {
-	width := c.env.width
+	width := c.width()
 	if !c.linesDirty && width == c.linesWidth {
 		return
 	}
@@ -615,7 +667,9 @@ func (c *chat) messageLines(m core.Message, width int, selected bool) []string {
 	if m.Deleted {
 		body = "[borttagen av sysop]"
 	}
-	wrapped := strings.Split(lipgloss.Wrap(m.Author+": "+body, max(width-indent, 10), ""), "\n")
+	tag, sep := messageLead(m)
+	lead := tag + m.Author + strings.TrimRight(sep, " ")
+	wrapped := strings.Split(lipgloss.Wrap(tag+m.Author+sep+body, max(width-indent, 10), ""), "\n")
 
 	nameStyle := nameColor(m.Author)
 	if m.AccountID == c.env.account.ID {
@@ -634,11 +688,14 @@ func (c *chat) messageLines(m core.Message, width int, selected bool) []string {
 			continue
 		case i == 0:
 			prefix = styleDim.Render(m.At.Format("15:04")) + " "
-			rest := strings.TrimPrefix(text, m.Author+":")
+			rest, whole := strings.CutPrefix(text, lead)
+			if !whole {
+				break // så smalt att inte ens namnet ryms på raden
+			}
 			if m.Deleted {
 				rest = styleDim.Render(rest)
 			}
-			text = nameStyle.Render(m.Author) + styleDim.Render(":") + rest
+			text = styleDim.Render(tag) + nameStyle.Render(m.Author) + styleDim.Render(strings.TrimRight(sep, " ")) + rest
 		case m.Deleted:
 			text = styleDim.Render(text)
 		}
@@ -685,7 +742,7 @@ func (c *chat) view() string {
 	e := c.env
 	c.render()
 	drafts := c.draftLines()
-	rows := max(e.bodyHeight()-4-len(drafts), 1)
+	rows := c.rows()
 
 	// Håll den valda raden inom fönstret.
 	if c.selecting {
@@ -721,8 +778,17 @@ func (c *chat) view() string {
 		window[rows-1] = styleDim.Render("Här är det tomt. Skriv något!")
 	}
 
+	if c.help {
+		window = helpLines(rows, c.width())
+	}
+	if c.picking {
+		window = c.channelLines(rows)
+	}
+
 	status := ""
 	switch {
+	case c.help:
+		status = styleDim.Render("Tryck en tangent för att fortsätta.")
 	case c.message != "" && c.good:
 		status = styleGood.Render(c.message)
 	case c.message != "":
@@ -735,11 +801,16 @@ func (c *chat) view() string {
 
 	c.input.SetWidth(max(e.width-4, 5))
 	input := c.input.View()
-	if c.selecting {
+	if c.selecting || c.picking {
 		input = ""
 	}
 	window = append(window, drafts...)
-	return c.tabs() + "\n" + c.onlineLine() + "\n" + strings.Join(window, "\n") + "\n" + status + "\n" + input
+	body := c.onlineLine() + "\n" + strings.Join(window, "\n")
+	if c.listed() {
+		body = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(c.width()).Render(strings.Join(window, "\n")),
+			strings.Join(c.onlineList(len(window)), "\n"))
+	}
+	return c.tabs() + "\n" + body + "\n" + status + "\n" + input
 }
 
 // awayReasonMax är längsta orsaken man kan ge med /borta.
@@ -793,6 +864,68 @@ func (c *chat) onlineLine() string {
 		used += len([]rune(sep + name))
 	}
 	return line
+}
+
+// onlineWidth är bredden på listan över vilka som är inne, med strecket.
+const onlineWidth = 22
+
+// listed säger om listan får plats till höger om raderna. Annars står
+// namnen på en rad överst.
+func (c *chat) listed() bool { return c.env.width >= 80 }
+
+// width är bredden som chattraderna får.
+func (c *chat) width() int {
+	if c.listed() {
+		return c.env.width - onlineWidth - 1
+	}
+	return c.env.width
+}
+
+// onlineList är listan över vilka som är inne, exakt rows rader hög. De
+// som är borta står sist, med orsaken under namnet om de har sagt någon.
+func (c *chat) onlineList(rows int) []string {
+	if c.online == nil {
+		c.online = c.env.deps.Hub.Online()
+	}
+	const inner = onlineWidth - 2
+	var people [][]string // en eller två rader per person
+	var away [][]string
+	for _, p := range c.online {
+		if p.Away {
+			lines := []string{styleDim.Render(ansi.Truncate(p.Name, inner-6, "…") + " borta")}
+			if p.Reason != "" {
+				lines = append(lines, styleDim.Render(ansi.Truncate("  "+p.Reason, inner, "…")))
+			}
+			away = append(away, lines)
+			continue
+		}
+		style := nameColor(p.Name)
+		if p.AccountID == c.env.account.ID {
+			style = styleAccent
+		}
+		people = append(people, []string{style.Render(ansi.Truncate(p.Name, inner, "…"))})
+	}
+	people = append(people, away...)
+	out := []string{styleTitle.Render(fmt.Sprintf("Inne (%d)", len(c.online)))}
+	for i, lines := range people {
+		room := rows - len(out)
+		if i < len(people)-1 {
+			room-- // plats för räknaren
+		}
+		if room < 1 {
+			out = append(out, styleDim.Render(fmt.Sprintf("+%d till", len(people)-i)))
+			break
+		}
+		out = append(out, lines[:min(len(lines), room)]...)
+	}
+	for len(out) < rows {
+		out = append(out, "")
+	}
+	out = out[:rows]
+	for i := range out {
+		out[i] = styleDim.Render("│ ") + out[i]
+	}
+	return out
 }
 
 // tabs är kanalraden.

@@ -95,6 +95,11 @@ type Position struct {
 	Col     int    `json:"col,omitempty"`     // editorn: markörens kolumn (raden står i Offset)
 	Area    int64  `json:"area,omitempty"`    // filarkivet: vilken area
 
+	Note  int64  `json:"note,omitempty"`  // anslagstavlan: vilken lapp
+	Reply int64  `json:"reply,omitempty"` // anslagstavlan: svaret som ändras
+	Write string `json:"write,omitempty"` // anslagstavlan: vad som skrivs, med texten i Input
+	Title string `json:"title,omitempty"` // anslagstavlan: rubriken som skrivs
+
 	Tower *towerSeat `json:"tower,omitempty"` // Ormtornet: tornet och vandraren
 }
 
@@ -196,6 +201,8 @@ func resume(e *env, saved []byte) screen {
 	switch pos.Screen {
 	case "chat":
 		return resumeChat(e, pos)
+	case "board":
+		return resumeBoard(e, pos)
 	case "who":
 		return newWho(e)
 	case "info":

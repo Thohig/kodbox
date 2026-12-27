@@ -1,0 +1,164 @@
+package core
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDiceCoinAndEmote(t *testing.T) {
+	f := newFixture(t)
+	bo, _ := f.member("Bo")
+	channels, err := f.Channels(bo.ID)
+	if err != nil || len(channels) == 0 {
+		t.Fatal(channels, err)
+	}
+	ch := channels[0].ID
+	next := []int{2, 4}
+	f.random = func(n int) int { v := next[0]; next = append(next[1:], v); return v % n }
+
+	for form, want := range map[string]string{
+		"2t6":     "slår 2t6: 3 + 5 = 8",
+		"2T6 + 3": "slår 2t6+3: 3 + 5 + 3 = 11",
+		"2d6-10":  "slår 2t6-10: 3 + 5 - 10 = -2",
+	} {
+		next = []int{2, 4}
+		m, err := f.RollDice(bo.ID, ch, form)
+		if err != nil || m.Body != want || m.Kind != KindDice {
+			t.Errorf("%s: %+v %v", form, m, err)
+		}
+	}
+	next = []int{2}
+	if m, err := f.RollDice(bo.ID, ch, ""); err != nil || m.Body != "slår t6: 3" {
+		t.Errorf("%+v %v", m, err)
+	}
+	for _, form := range []string{"hej", "0t6", "21t6", "t1", "t1001", "2t6+", "999999t6"} {
+		if _, err := f.RollDice(bo.ID, ch, form); !errors.Is(err, ErrDice) {
+			t.Errorf("%s: %v", form, err)
+		}
+	}
+	next = []int{1}
+	if m, _ := f.FlipCoin(bo.ID, ch); m.Body != "singlar slant: klave" || m.Kind != KindCoin {
+		t.Errorf("%+v", m)
+	}
+	if m, err := f.Emote(bo.ID, ch, "dansar\x1b[2J"); err != nil || strings.Contains(m.Body, "\x1b") || m.Kind != KindEmote {
+		t.Errorf("%+v %v", m, err)
+	}
+	if _, err := f.Emote(bo.ID, ch, " "); !errors.Is(err, ErrEmote) {
+		t.Error(err)
+	}
+	history, _ := f.History(bo.ID, ch, 0, 1)
+	if history[0].Kind != KindEmote {
+		t.Errorf("slaget sparades inte: %+v", history)
+	}
+}
+
+func TestParsePoll(t *testing.T) {
+	for text, want := range map[string]string{
+		"Fika?":                         "Fika?|ja|nej",
+		"Pizza eller sushi?":            "Pizza eller sushi?|Pizza|sushi",
+		"Röd, grön eller blå?":          "Röd, grön eller blå?|Röd|grön|blå",
+		"Vad äter vi? pizza, sushi , ,": "Vad äter vi?|pizza|sushi",
+	} {
+		q, options, err := parsePoll(text)
+		if got := strings.Join(slices.Insert(options, 0, q), "|"); err != nil || got != want {
+			t.Errorf("%s: %s %v", text, got, err)
+		}
+	}
+	for _, text := range []string{"", "?", "Fika", "Ska vi äta pizza eller sushi?", "A? b", "A? b, B", "A? 1,2,3,4,5,6,7,8,9", "A? b, " + strings.Repeat("x", 31)} {
+		if q, options, err := parsePoll(text); err == nil {
+			t.Errorf("%q gick bra: %s %v", text, q, options)
+		}
+	}
+}
+
+func TestPoll(t *testing.T) {
+	f := newFixture(t)
+	bo, _ := f.member("Bo")
+	cia, _ := f.member("Cia")
+	channels, _ := f.Channels(bo.ID)
+	ch := channels[0].ID
+	want := func(err, target error) {
+		t.Helper()
+		if !errors.Is(err, target) {
+			t.Fatalf("fel = %v, ville ha %v", err, target)
+		}
+	}
+	want(f.Vote(bo.ID, ch, "1"), ErrPollClosed)
+	m, err := f.StartPoll(bo.ID, ch, "Mat? pizza, sushi")
+	want(err, nil)
+	before, _ := f.History(bo.ID, ch, 0, 50)
+	_, err = f.StartPoll(cia.ID, ch, "Fika?")
+	want(err, ErrPollOpen)
+	if after, _ := f.History(bo.ID, ch, 0, 50); len(after) != len(before) {
+		t.Fatal("den nekade frågan står i chatten")
+	}
+	want(f.Vote(bo.ID, ch, "3"), ErrPollVote)
+	want(f.Vote(bo.ID, ch, ""), ErrPollVote)
+	want(f.Vote(bo.ID, ch, "1"), nil)
+	want(f.Vote(cia.ID, ch, "SUSHI"), nil)
+	want(f.Vote(bo.ID, ch, "2"), nil) // ändrar sig
+	last := f.rec.edited[len(f.rec.edited)-1]
+	if last.ID != m.ID || !strings.Contains(last.Detail, "1. pizza  ·········· 0\n2. sushi  ██████████ 2\n2 röster") {
+		t.Fatalf("raden = %+v", last)
+	}
+	if err := f.ClosePoll(cia.ID, ch); err == nil {
+		t.Fatal("Cia avslutade Bos omröstning")
+	}
+	want(f.ClosePoll(bo.ID, ch), nil)
+	want(f.Vote(bo.ID, ch, "1"), ErrPollClosed)
+
+	// En ny går att starta, sysop får avsluta, och efter ett dygn är den slut.
+	_, err = f.StartPoll(bo.ID, ch, "Fika?")
+	want(err, nil)
+	want(f.ClosePoll(f.sysop.ID, ch), nil)
+	_, err = f.StartPoll(bo.ID, ch, "Fika igen?")
+	want(err, nil)
+	f.clock = f.clock.Add(pollAge + time.Minute)
+	want(f.Vote(bo.ID, ch, "ja"), ErrPollClosed)
+	m, err = f.StartPoll(cia.ID, ch, "Ny?")
+	want(err, nil)
+	want(f.DeleteMessage(f.sysop.ID, m.ID), nil)
+	want(f.Vote(bo.ID, ch, "ja"), ErrPollClosed)
+}
+
+// TestQuietChannels: ett projekts kanal är tyst efter ett dygn utan rader.
+func TestQuietChannels(t *testing.T) {
+	f := newFixture(t)
+	bo, _ := f.member("Bo")
+	p, err := f.CreateProject(bo.ID, "robot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, want bool) int64 {
+		t.Helper()
+		channels, err := f.Channels(bo.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id int64
+		for _, ch := range channels {
+			if ch.ProjectID == 0 && ch.Quiet {
+				t.Fatalf("%s: en vanlig kanal är tyst", when)
+			}
+			if ch.ProjectID == p.ID {
+				id = ch.ID
+				if ch.Quiet != want {
+					t.Fatalf("%s: tyst = %v", when, ch.Quiet)
+				}
+			}
+		}
+		return id
+	}
+	id := check("ny", false)
+	f.clock = f.clock.Add(23 * time.Hour)
+	check("efter 23 timmar", false)
+	f.clock = f.clock.Add(2 * time.Hour)
+	check("efter 25 timmar", true)
+	if _, err := f.Post(bo.ID, id, "hej"); err != nil {
+		t.Fatal(err)
+	}
+	check("efter en ny rad", false)
+}

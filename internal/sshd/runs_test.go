@@ -69,7 +69,7 @@ func TestRunButton(t *testing.T) {
 	tm.press("\x1b")
 	tm.expect("[P] Provkör  cat README.md")
 	tm.press("k")
-	tm.expect("▶ körde cat README.md; echo klart; exit 3 på main@")
+	tm.expect("▶ körde cat README.md; echo klart; exit 3 på")
 	tm.expect("Ett litet exempel.")
 	tm.expect("klart")
 	tm.show("Kanalen")

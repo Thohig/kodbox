@@ -25,6 +25,8 @@ type recorder struct {
 	changed         []int64
 	removedKeys     []string
 	channelChanges  int
+	boardChanges    int
+	edited          []Message
 	repos           map[int64]bool // arkiv som finns
 	repoError       error          // nästa Create eller Delete misslyckas
 }
@@ -38,10 +40,12 @@ func (r *recorder) MessageDeleted(m Message, to []int64) {
 func (r *recorder) ProjectEvent(e ProjectEvent, to []int64) {
 	r.events, r.eventAudiences = append(r.events, e), append(r.eventAudiences, to)
 }
-func (r *recorder) ChannelsChanged()         { r.channelChanges++ }
-func (r *recorder) AccountChanged(id int64)  { r.changed = append(r.changed, id) }
-func (r *recorder) AccountDisabled(id int64) { r.disabled = append(r.disabled, id) }
-func (r *recorder) KeyRemoved(fp string)     { r.removedKeys = append(r.removedKeys, fp) }
+func (r *recorder) MessageChanged(m Message, _ []int64) { r.edited = append(r.edited, m) }
+func (r *recorder) BoardChanged()                       { r.boardChanges++ }
+func (r *recorder) ChannelsChanged()                    { r.channelChanges++ }
+func (r *recorder) AccountChanged(id int64)             { r.changed = append(r.changed, id) }
+func (r *recorder) AccountDisabled(id int64)            { r.disabled = append(r.disabled, id) }
+func (r *recorder) KeyRemoved(fp string)                { r.removedKeys = append(r.removedKeys, fp) }
 
 func (r *recorder) Create(id int64) error {
 	if r.repoError != nil {

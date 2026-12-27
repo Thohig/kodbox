@@ -17,16 +17,18 @@ func TestAway(t *testing.T) {
 	tm := b.dial("x", boKey, 80, 24)
 	tm.expect("[C] Chatt")
 	tm.press("c")
-	tm.expect("Inne: Bo")
+	tm.expect("│ Inne (1)")
 	ct := b.dial("x", ciaKey, 80, 24)
 	ct.expect("[C] Chatt")
 	ct.press("c")
-	ct.expect("Inne: Bo, Cia")
+	ct.expect("│ Inne (2)")
 
 	// /borta med en orsak: Cia ser det i chatten och under Vilka är inne.
 	tm.typeLine("/borta lunch \x1b[31m")
 	tm.expect("Borta. En tangent tar dig tillbaka.")
-	ct.expect("Inne: Bo (borta), Cia")
+	ct.expect("│ Bo borta")
+	ct.expect("│   lunch")
+	ct.show("Chatten med listan, Bo är borta")
 	if online := b.hub.Online(); !online[0].Away || online[0].Reason != "lunch" || online[1].Away {
 		t.Fatalf("närvaro = %+v", online)
 	}
@@ -53,10 +55,12 @@ func TestAway(t *testing.T) {
 	// Stilla länge nog: borta av sig själv, tills nästa tangent.
 	b.hub.WatchIdle(300 * time.Millisecond)
 	ct.expect("borta sedan")
-	tm.expect("Inne: Bo (borta), Cia (borta)")
+	tm.expect("│ Bo borta")
+	tm.expect("│ Cia borta")
 	ct.press("\x1b")
 	ct.expect("[C] Chatt")
-	tm.expect("Inne: Bo (borta), Cia")
+	tm.expectGone("Cia borta")
+	tm.expect("│ Bo borta")
 	b.hub.WatchIdle(time.Hour)
 
 	// Inne från två enheter: borta först när båda är det.

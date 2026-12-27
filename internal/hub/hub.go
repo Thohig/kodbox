@@ -21,6 +21,7 @@ import (
 type (
 	Posted          struct{ core.Message }
 	Deleted         struct{ core.Message }
+	Changed         struct{ core.Message } // en omröstning har fått en röst eller avslutats
 	PresenceChanged struct{}
 	Arrived         struct { // någon har ringt upp, och var inte redan inne
 		AccountID int64
@@ -28,6 +29,7 @@ type (
 	}
 	ChannelsChanged struct{} // kanaler, projekt eller medlemskap har ändrats
 	AccountChanged  struct{} // det egna kontots funktioner har ändrats
+	BoardChanged    struct{} // något på anslagstavlan har ändrats
 	ProjectActivity struct{ core.ProjectEvent }
 
 	// Drafting är det någon håller på att skriva i en kanal, innan raden
@@ -436,10 +438,12 @@ func (h *Hub) kickWhere(match func(*Client) bool, reason string) {
 // Metoderna nedan gör hubben till en core.Notifier.
 
 func (h *Hub) MessagePosted(m core.Message, audience []int64)  { h.send(Posted{m}, audience) }
+func (h *Hub) MessageChanged(m core.Message, audience []int64) { h.send(Changed{m}, audience) }
 func (h *Hub) MessageDeleted(m core.Message, audience []int64) { h.send(Deleted{m}, audience) }
 func (h *Hub) ProjectEvent(e core.ProjectEvent, audience []int64) {
 	h.send(ProjectActivity{e}, audience)
 }
+func (h *Hub) BoardChanged()                  { h.broadcast(BoardChanged{}) }
 func (h *Hub) ChannelsChanged()               { h.broadcast(ChannelsChanged{}) }
 func (h *Hub) AccountChanged(accountID int64) { h.send(AccountChanged{}, []int64{accountID}) }
 

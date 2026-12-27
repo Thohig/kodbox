@@ -8,6 +8,7 @@ package core
 import (
 	"database/sql"
 	"errors"
+	"math/rand/v2"
 	"time"
 
 	"kodbox/internal/limits"
@@ -62,11 +63,13 @@ var (
 type Notifier interface {
 	MessagePosted(m Message, audience []int64)
 	MessageDeleted(m Message, audience []int64)
+	MessageChanged(m Message, audience []int64) // en omröstning har fått en röst eller avslutats
 	ProjectEvent(e ProjectEvent, audience []int64)
 	ChannelsChanged()               // kanaler, projekt eller medlemskap har ändrats
 	AccountChanged(accountID int64) // kontots funktioner har ändrats
 	AccountDisabled(accountID int64)
 	KeyRemoved(fingerprint string)
+	BoardChanged() // något på anslagstavlan har ändrats
 }
 
 type Options struct {
@@ -93,6 +96,8 @@ type Core struct {
 	db   *sql.DB
 	opts Options
 	now  func() time.Time
+
+	random func(n int) int // ett tal från 0 till n-1, för tärning och slant
 }
 
 func New(db *sql.DB, opts Options) *Core {
@@ -114,18 +119,20 @@ func New(db *sql.DB, opts Options) *Core {
 	if opts.MembersPerProject == 0 {
 		opts.MembersPerProject = 20
 	}
-	return &Core{db: db, opts: opts, now: time.Now}
+	return &Core{db: db, opts: opts, now: time.Now, random: rand.IntN}
 }
 
 type nopNotifier struct{}
 
 func (nopNotifier) MessagePosted(Message, []int64)     {}
 func (nopNotifier) MessageDeleted(Message, []int64)    {}
+func (nopNotifier) MessageChanged(Message, []int64)    {}
 func (nopNotifier) ProjectEvent(ProjectEvent, []int64) {}
 func (nopNotifier) ChannelsChanged()                   {}
 func (nopNotifier) AccountChanged(int64)               {}
 func (nopNotifier) AccountDisabled(int64)              {}
 func (nopNotifier) KeyRemoved(string)                  {}
+func (nopNotifier) BoardChanged()                      {}
 
 // querier är det som *sql.DB och *sql.Tx har gemensamt.
 type querier interface {

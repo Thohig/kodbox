@@ -30,6 +30,7 @@ type menuItem struct {
 func menuItems() []menuItem {
 	return []menuItem{
 		{key: "c", label: "Chatt", open: func(e *env) tea.Cmd { return goTo(newChat) }},
+		{key: "a", label: "Anslagstavla", open: func(e *env) tea.Cmd { return goTo(newBoard) }},
 		{key: "p", label: "Projekt", open: func(e *env) tea.Cmd { return goTo(newProjects) }, feature: core.FeatureProjects},
 		{key: "f", label: "Filarkiv", open: func(e *env) tea.Cmd { return goTo(newArchive) }, archive: true},
 		{key: "e", label: "Post", open: func(e *env) tea.Cmd { return goTo(newMail) }, feature: core.FeatureMail},
@@ -49,6 +50,12 @@ type menu struct {
 	news     []core.News
 	projects []core.ProjectNews
 	files    []core.File // nya filer i filarkivet
+
+	// Anslagstavlan: lapparna i rutan, och de med något oläst. De olästa
+	// står under "Sedan sist" när rutan inte får plats.
+	notes      []core.Note
+	newNotes   []core.Note
+	boardShown bool
 
 	// Chattrutan: de senaste raderna i kanalerna man ser, och vilka som
 	// skriver just nu.
@@ -70,6 +77,7 @@ type typist struct {
 // tecken.
 const (
 	chatBoxRows = 8
+	noteBoxRows = 3
 	typingFor   = 8 * time.Second
 )
 
@@ -101,6 +109,11 @@ func (m *menu) reload() tea.Cmd {
 	m.chat = nil
 	if err == nil {
 		m.chat, _ = e.deps.Core.RecentMessages(e.account.ID, chatBoxRows)
+	}
+	m.notes, m.newNotes = nil, nil
+	if err == nil {
+		m.notes, _ = e.deps.Core.Notes(e.account.ID)
+		m.newNotes, _ = e.deps.Core.NewNotes(e.account.ID, 100)
 	}
 	m.files = nil
 	if err == nil && e.deps.Files != nil {
@@ -145,7 +158,7 @@ func (m *menu) items() []menuItem { return m.shown }
 
 func (m *menu) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
-	case hub.Posted, hub.Deleted, hub.PresenceChanged, hub.ChannelsChanged, hub.AccountChanged, hub.ProjectActivity:
+	case hub.Posted, hub.Deleted, hub.PresenceChanged, hub.ChannelsChanged, hub.AccountChanged, hub.ProjectActivity, hub.BoardChanged:
 		return m, m.reload()
 	case hub.Drafting:
 		if msg.Text == "" {
@@ -192,16 +205,39 @@ func (m *menu) view() string {
 	// I en bred terminal står rutorna om servern och det senaste i
 	// Kodbox till höger om menyn.
 	const menuWidth = 19
+	m.boardShown = false
 	if side := boxes(e, e.width-menuWidth); side != "" {
 		beside := func(side string) string {
 			return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(menuWidth).Render(menuText), side)
 		}
 		plain := beside(side)
-		// Vädret står under de två, där menyn ändå är högre än de är. I en
-		// låg terminal får det inte tränga undan chatten.
+		// Under de två står vädret och anslagstavlan. I en låg terminal får
+		// de inte tränga undan chatten.
+		need := min(len(m.chatLines()), 3)
+		add := func(extra string) bool {
+			with := beside(side + "\n" + extra)
+			if lipgloss.Height(with) > lipgloss.Height(plain) && m.chatRoom(greeting, with) < need {
+				return false
+			}
+			side, plain = side+"\n"+extra, with
+			return true
+		}
 		if w := weatherBox(e, e.width-menuWidth); w != "" {
-			if with := beside(side + "\n" + w); lipgloss.Height(with) == lipgloss.Height(plain) || m.chatRoom(greeting, with) >= min(len(m.chatLines()), 3) {
-				plain = with
+			add(w)
+		}
+		// Tavlan får färre rader innan den försvinner helt.
+		m.boardShown = true
+		if len(m.notes) == 0 {
+			// En tom tavla får inte heller tränga undan den stora logotypen.
+			need = min(len(m.chatLines()), 4) + lipgloss.Height(banner(e.width, true)) - 1
+		}
+		for rows := max(min(len(m.notes), noteBoxRows), 1); ; rows-- {
+			if rows == 0 {
+				m.boardShown = false
+				break
+			}
+			if add(box(m.boardTitle(), boardLines(m.notes, rows), e.width-menuWidth)) {
+				break
 			}
 		}
 		menuText = plain
@@ -233,6 +269,14 @@ func (m *menu) view() string {
 
 	return logo + "\n\n" + greeting + "\n\n" +
 		styleTitle.Render("Sedan sist") + "\n" + strings.Join(news, "\n") + "\n\n" + menuText
+}
+
+// boardTitle är rubriken på anslagstavlans ruta.
+func (m *menu) boardTitle() string {
+	if n := len(m.newNotes); n > 0 {
+		return fmt.Sprintf("Anslagstavlan · %d med nytt", n)
+	}
+	return "Anslagstavlan"
 }
 
 // chatRoom är hur många rader chattrutan får med den lilla logotypen.
@@ -294,7 +338,7 @@ func (m *menu) chatLines() []string {
 		if msg.Unread {
 			dot = styleGood.Render("● ")
 		}
-		lines = append(lines, dot+styleDim.Render(clock(msg.At))+" "+styleAccent.Render("#"+msg.Channel)+" "+styleBold.Render(msg.Author)+": "+msg.Body)
+		lines = append(lines, dot+styleDim.Render(clock(msg.At))+" "+styleAccent.Render("#"+msg.Channel)+" "+plainMessage(msg.Message))
 	}
 	if len(lines) == 0 {
 		lines = append(lines, styleDim.Render("  Här är det tyst. Tryck C och skriv något."))
@@ -328,7 +372,11 @@ func (m *menu) newsLines(chat bool) []string {
 			channels = append(channels, n)
 		}
 	}
-	if len(channels) == 0 && len(m.projects) == 0 && len(m.files) == 0 {
+	notes := m.newNotes
+	if m.boardShown {
+		notes = nil
+	}
+	if len(channels) == 0 && len(m.projects) == 0 && len(m.files) == 0 && len(notes) == 0 {
 		if !chat {
 			return nil
 		}
@@ -342,7 +390,7 @@ func (m *menu) newsLines(chat bool) []string {
 		}
 		lines = append(lines, fmt.Sprintf("  %s  %s", styleAccent.Render("#"+n.Channel.Name), styleGood.Render(fmt.Sprintf("%d %s", n.Unread, count))))
 		for _, msg := range n.Latest {
-			lines = append(lines, "    "+styleDim.Render(clock(msg.At))+" "+styleBold.Render(msg.Author)+": "+msg.Body)
+			lines = append(lines, "    "+styleDim.Render(clock(msg.At))+" "+plainMessage(msg))
 		}
 	}
 	for _, n := range m.projects {
@@ -354,6 +402,14 @@ func (m *menu) newsLines(chat bool) []string {
 		for _, ev := range n.Latest {
 			lines = append(lines, "    "+eventLine(ev))
 		}
+	}
+	if n := len(notes); n > 0 {
+		count := "lappar med nytt"
+		if n == 1 {
+			count = "lapp med nytt"
+		}
+		lines = append(lines, fmt.Sprintf("  %s  %s", styleAccent.Render("Anslagstavlan"), styleGood.Render(fmt.Sprintf("%d %s", n, count))))
+		lines = append(lines, "    "+styleDim.Render(clock(notes[0].Active))+" "+styleBold.Render(notes[0].Author)+": "+notes[0].Title)
 	}
 	if n := len(m.files); n > 0 {
 		count := "nya filer"

@@ -17,6 +17,9 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Tärning och omröstning", "I chatten går det att slå tärning (/tärning 2t6), singla slant (/slant), rösta (/fråga Fika? ja, nej) och visa vad man gör (/jag dansar). Skriv /hjälp i chatten för alla kommandon. Projektkanaler där inget har hänt på ett dygn döljs, och /kanaler visar alla."},
+	{"2026-12-27", "Användarlista i chatten", "Till höger i chatten står vilka som är inne just nu. De som är borta står sist, med orsaken om de har sagt någon. I en smal terminal står namnen på en rad överst."},
+	{"2026-12-27", "Anslagstavla", "Sätt upp lappar som alla ser och kan svara på. Tryck A på huvudmenyn. De senaste lapparna syns också i en ruta där. Efter 90 dagar utan svar flyttas en lapp till de gamla, där den går att söka fram."},
 	{"2026-12-27", "Pling när någon ringer", "Låt terminalen plinga när någon annan ringer upp Kodbox. Tryck V på huvudmenyn och sedan P. Hörs inget är ljudet avstängt i din terminal."},
 	{"2026-12-27", "Se vad andra gör", "Under hälsningen på huvudmenyn står vad de andra som är inne gör: chattar, kodar eller vandrar i Ormtornet. Det syns också under Vilka är inne. Vilket projekt, vilken fil eller vilket brev det gäller visas aldrig."},
 	{"2026-12-27", "Spara i filarkivet", "Dina filer i filarkivet går att spara över och byta namn på med sftp. Med rclone blir arkivet en disk på din egen dator: tryck F och sedan M för att se hur."},

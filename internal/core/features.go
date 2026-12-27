@@ -17,6 +17,7 @@ const (
 	FeatureDoors    Feature = "doors"
 	FeatureUpload   Feature = "upload"
 	FeatureTower    Feature = "ormtornet"
+	FeatureBoard    Feature = "board" // skriva på anslagstavlan; alla får läsa den
 )
 
 // FeatureInfo beskriver en funktion för sysop-menyn.
@@ -38,6 +39,7 @@ var features = []FeatureInfo{
 	{Feature: FeatureRun, Name: "Köra kod", Default: false},
 	{Feature: FeatureUpload, Name: "Ladda upp filer", Default: false},
 	{Feature: FeatureTower, Name: "Ormtornet", Default: true},
+	{Feature: FeatureBoard, Name: "Skriva på anslagstavlan", Default: true},
 }
 
 // ErrRunOff betyder att servern inte kör kod i containrar.
