@@ -19,7 +19,7 @@ import (
 var whatsNew = []struct{ Date, Short, Text string }{
 	{"2026-12-27", "Projekt med Git", "Projekt med eget Git-arkiv, medlemmar och kanal. Bläddra i filer och historik, och hämta och skicka kod med git över samma SSH-nyckel."},
 	{"2026-12-27", "Funktioner per medlem", "Sysop väljer vilka funktioner varje medlem har: projekt, och senare GitHub och e-post."},
-	{"2026-12-27", "Samma skärm efter omstart", "När Kodbox uppdateras kommer du tillbaka dit du var, med din halvskrivna rad kvar."},
+	{"2026-12-27", "Samma skärm vid omstart", "När Kodbox uppdateras kommer du tillbaka dit du var, med din halvskrivna rad kvar."},
 	{"2026-12-27", "Levande skrivande", "I chatten ser andra vad du skriver medan du skriver. Ctrl+T eller /skriv döljer det."},
 	{"2026-12-27", "Uppdatering utan avbrott", "Kodbox kan uppdateras utan att någon tappar linjen."},
 	{"2026-12-26", "Svensk tid", "Alla klockslag visas i svensk tid."},
@@ -70,17 +70,33 @@ func serverLines(e *env, short bool) []string {
 	if info.Load >= 0 {
 		cpu += " · last " + decimal(info.Load)
 	}
-	lines := []string{label("OS", sanitize.Line(info.OS)), label("CPU", cpu)}
+	// I rutan på huvudmenyn ryms ungefär tjugo tecken per rad, så där
+	// visas den korta formen. Info visar allt.
+	name, free := sanitize.Line(info.OS), freeOf
+	if short {
+		name = shortOS(name)
+		free = func(free, _ uint64) string { return sysinfo.Size(free) + " ledigt" }
+	}
+	lines := []string{label("OS", name), label("CPU", cpu)}
 	if info.MemTotal > 0 {
-		lines = append(lines, label("Minne", freeOf(info.MemFree, info.MemTotal)))
+		lines = append(lines, label("Minne", free(info.MemFree, info.MemTotal)))
 	} else {
 		lines = append(lines, label("Minne", "okänt"))
 	}
-	lines = append(lines, label("Disk", freeOf(info.DiskFree, info.DiskTotal)))
+	lines = append(lines, label("Disk", free(info.DiskFree, info.DiskTotal)))
 	if !short {
 		lines = append(lines, label("Igång", "sedan "+clock(info.Started)+" ("+since(info.Started)+")"))
 	}
 	return lines
+}
+
+// shortOS kortar systemets namn: "Debian GNU/Linux 13 (trixie)" blir
+// "Debian 13".
+func shortOS(name string) string {
+	if i := strings.Index(name, " ("); i > 0 {
+		name = name[:i]
+	}
+	return strings.Replace(name, " GNU/Linux", "", 1)
 }
 
 func since(t time.Time) string {

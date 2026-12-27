@@ -229,6 +229,7 @@ func TestMenuBoxes(t *testing.T) {
 	for _, want := range []string{"Servern", "OS ", "CPU ", "Minne", "Disk ", "ledigt", "Nytt i Kodbox", "Projekt med Git"} {
 		tm.expect(want)
 	}
+	tm.never("…") // inget i rutorna är kapat
 	tm.press("i")
 	tm.expect("Igång")
 	tm.expect("Levande skrivande")
