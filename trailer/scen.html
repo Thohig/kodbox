@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="sv"><meta charset="utf-8">
+<!-- Trailerns bild vid tiden t: window.rita(t). film.mjs fotograferar den. -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0908; color: #d8c391; font-family: Menlo, monospace; position: relative; }
+  .full { position: absolute; inset: 0; width: 1920px; height: 1080px; object-fit: cover; }
+  #slojd { background: linear-gradient(#0b0908aa, #0b090800 30%, #0b090800 60%, #0b0908cc); }
+  .ruta { position: absolute; background: #100d0b; border: 1px solid #4a3f2c; border-radius: 10px; overflow: hidden; transform-origin: 0 0; box-shadow: 0 20px 60px #000c; }
+  .list { height: 40px; background: #1c1712; border-bottom: 1px solid #4a3f2c; display: flex; align-items: center; padding: 0 16px; font-size: 17px; color: #a8987a; gap: 14px; white-space: nowrap; }
+  .list b { color: #d8c391; font-weight: 700; letter-spacing: 1px; }
+  #webb { width: 860px; height: 636px; }
+  #webb img { width: 100%; height: 596px; object-fit: cover; display: block; }
+  #term { width: 980px; height: 636px; }
+  #skarm { margin: 0; padding: 18px 19px; font: 19.5px/22.8px Menlo, monospace; white-space: pre; color: #d4d0c8; }
+  .hl { background: #6b5a1c; color: #fff !important; outline: 3px solid #6b5a1c; }
+  .skylt { position: absolute; background: #d8c391; color: #14100b; font-size: 19px; font-weight: 700; padding: 8px 12px; border-radius: 6px; white-space: nowrap; }
+  #text { position: absolute; left: 0; right: 0; text-align: center; font-size: 42px; line-height: 60px; text-shadow: 0 2px 12px #000; white-space: pre-line; }
+  #rubrik { position: absolute; left: 0; right: 0; top: 42px; text-align: center; font-size: 24px; letter-spacing: 8px; color: #a8987a; }
+  .nod { position: absolute; background: #1a1510; border: 2px solid #8d7a52; border-radius: 10px; text-align: center; padding: 14px 10px; font-size: 26px; font-weight: 700; }
+  .nod small { display: block; font-size: 18px; font-weight: 400; color: #a8987a; margin-top: 6px; line-height: 25px; }
+  .paket { position: absolute; transform: translate(-50%, -50%); background: #0b0908; border: 2px solid #5fc7c0; color: #a6efe9; padding: 7px 12px; border-radius: 6px; font-size: 20px; white-space: pre; }
+  .paket.k { border-color: #e2b84a; color: #ffe09a; }
+  svg { position: absolute; inset: 0; }
+  #titel { position: absolute; left: 0; right: 0; top: 330px; text-align: center; font-size: 112px; letter-spacing: 40px; text-indent: 40px; text-shadow: 0 4px 30px #000; }
+  #vagar { position: absolute; left: 0; right: 0; top: 560px; text-align: center; font-size: 34px; line-height: 62px; text-shadow: 0 2px 14px #000; }
+  #vagar span { color: #e2b84a; }
+  #vagar { background: #0b0908aa; padding: 18px 0; }
+  #svart { position: absolute; inset: 0; background: #000; }
+</style>
+<body>
+<img id="ute" class="full"><div id="slojd" class="full"></div>
+<div id="diagram">
+  <svg width="1920" height="1080" fill="none" stroke="#8d7a52" stroke-width="3">
+    <path d="M380 560V655M1540 560V655"/><path d="M560 725H780M1360 725H1140"/>
+  </svg>
+  <div class="nod" style="left:200px;top:655px;width:360px">Webbsidan<small>JavaScript och Three.js</small></div>
+  <div class="nod" style="left:1360px;top:655px;width:360px">Kodbox<small>Go och Bubble Tea</small></div>
+  <div class="nod" id="tornet" style="left:780px;top:600px;width:360px;height:250px">Tornet<small>ett program i Go<br>på spelservern</small><small id="rundan"></small></div>
+  <div style="position:absolute;left:1560px;top:592px;font-size:20px;color:#a8987a">ssh</div>
+  <div style="position:absolute;left:600px;top:690px;width:140px;text-align:center;font-size:20px;color:#a8987a">websocket</div>
+  <div style="position:absolute;left:1180px;top:690px;width:140px;text-align:center;font-size:20px;color:#a8987a">websocket</div>
+</div>
+<div class="ruta" id="webb"><div class="list"><b>WEBBLÄSAREN</b> thohig.github.io/ormtornet</div><img id="webbild"></div>
+<div class="ruta" id="term"><div class="list"><b>TERMINALEN</b> ssh kodbox</div><pre id="skarm"></pre></div>
+<div class="skylt" id="s1"></div><div class="skylt" id="s2"></div>
+<div id="paketen"></div>
+<div id="rubrik">SÅ FUNGERAR DET</div>
+<div id="text"></div>
+<div id="titel">ORMTORNET</div>
+<div id="vagar"><span>webben</span>  thohig.github.io/ormtornet<br><span>terminalen</span>  ssh kodbox, tryck O</div>
+<div id="svart"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const FARG = { 8: "#7d776c", 9: "#ef6b5e", 10: "#8fc46a", 11: "#eec35a", 13: "#e58ad6", 14: "#66cfe0", 15: "#ffffff" };
+const mjuk = (a) => (a = Math.min(1, Math.max(0, a)), a * a * (3 - 2 * a));
+const mellan = (t, a, b) => mjuk((t - a) / (b - a));
+const syns = (t, a, b, ton = 0.5) => Math.min(mellan(t, a, a + ton), 1 - mellan(t, b - ton, b));
+const lerp = (a, b, f) => a + (b - a) * f;
+let D;
+window.ladda = (d) => { D = d; };
+const sista = (lista, ms) => { let i = 0, j = lista.length - 1; while (i < j) { const m = (i + j + 1) >> 1; lista[m] <= ms ? (i = m) : (j = m - 1); } return i; };
+
+// Filmens tid till inspelningens, i sekunder från huvudmenyn. Mellan
+// punkterna går det jämnt; står inspelningen still pausar bilden.
+const TID = [[7.4, -0.2], [14.0, 6.4], [14.001, 12.7], [23.0, 21.7], [29.0, 25.4], [31.2, 25.46], [33.2, 25.75], [36.0, 25.75], [37.0, 25.93], [41.0, 25.97], [46.0, 31.0], [46.001, 31.2], [60, 45.2]];
+function kalla(t) {
+  if (t <= TID[0][0]) return TID[0][1];
+  for (let i = 1; i < TID.length; i++) if (t <= TID[i][0]) return lerp(TID[i - 1][1], TID[i][1], (t - TID[i - 1][0]) / (TID[i][0] - TID[i - 1][0]));
+  return TID.at(-1)[1];
+}
+
+const TEXTER = [
+  [1.2, 5.2, "Ett torn i skymningen.\nTvå sätt att kliva in."],
+  [6.0, 9.6, "{webb} kommer in från webben."],
+  [9.8, 13.6, "{kodbox} kommer in från en terminal."],
+  [14.4, 18.2, "De ser inte varandra än."],
+  [18.4, 22.8, "Men de vandrar i samma torn, runda för runda."],
+  [23.8, 28.8, "Alla regler finns på ett ställe: i tornet.\nWebbsidan och Kodbox är två sätt att se det."],
+  [29.2, 33.0, "En piltangent blir ett litet meddelande."],
+  [33.3, 37.4, "När alla har valt avgör tornet rundan,\nför alla på en gång."],
+  [37.7, 41.4, "Var och en får sitt eget läge tillbaka,\nmed bara det den vandraren vet."],
+  [41.6, 45.7, "Webbsidan ritar läget i 3D.\nKodbox ritar det som text."],
+  [47.2, 51.0, "Och så går de in i samma rum."],
+  [51.2, 53.4, "Ett anfall från terminalen."],
+  [53.6, 56.6, "Ett svar från webben."],
+];
+
+function ruta(el, x, y, s, alfa) { el.style.transform = `translate(${x}px,${y}px) scale(${s})`; el.style.opacity = alfa; }
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+function terminal(rader, markera) {
+  return rader.map((r) => {
+    if (markera && r.some((b) => b[0].includes("Här står också")) ) {
+      let sedda = false;
+      return r.map(([s, f, b]) => { if (s.includes("Här står också")) sedda = true; return bit(s, f, b, sedda); }).join("");
+    }
+    return r.map(([s, f, b]) => bit(s, f, b, false)).join("");
+  }).join("\n");
+}
+function bit(s, f, b, hl) {
+  const kropp = hl ? s.replace(/^( *(?:│ )?)(.*?)( *)$/, (_, a, m, z) => esc(a) + (m ? `<span class="hl">${esc(m)}</span>` : "") + z) : esc(s);
+  const stil = (FARG[f] ? `color:${FARG[f]};` : "") + (b ? "font-weight:700" : "");
+  return stil ? `<span style="${stil}">${kropp}</span>` : kropp;
+}
+// Ett paket som följer en väg av punkter mellan a och b.
+function paket(t, a, b, vag, text, klass) {
+  if (t < a || t > b) return "";
+  const f = mjuk((t - a) / (b - a)) * (vag.length - 1), i = Math.min(Math.floor(f), vag.length - 2);
+  const x = lerp(vag[i][0], vag[i + 1][0], f - i), y = lerp(vag[i][1], vag[i + 1][1], f - i);
+  return `<div class="paket ${klass}" style="left:${x}px;top:${y}px;opacity:${syns(t, a, b, 0.25)}">${esc(typeof text === "function" ? text(f) : text)}</div>`;
+}
+
+window.rita = async (t) => {
+  const bilder = [], src = kalla(t), ms = D.t0 + src * 1000;
+  const satt = (img, url) => { if (img.dataset.u !== url) { img.dataset.u = url; img.src = url; bilder.push(img.decode()); } };
+  // Utsidan: stormen i början, lyktorna i slutet.
+  const uteA = Math.max(1 - mellan(t, 5.0, 6.2), mellan(t, 57.6, 58.8));
+  $("ute").style.opacity = $("slojd").style.opacity = uteA;
+  if (uteA > 0) satt($("ute"), D.ute + String(Math.min(420, Math.round((t < 20 ? t + 0.6 : 7.4 + (t - 57.6)) * 30) + 1)).padStart(4, "0") + ".png");
+
+  // De två rutorna: stora, små i diagrammet och stora igen.
+  const inne = syns(t, 5.6, 57.9, 1), liten = mellan(t, 22.8, 24.2) * (1 - mellan(t, 45.6, 46.8)), in1 = 1 - mellan(t, 5.6, 6.6);
+  ruta($("webb"), lerp(30, 80, liten) - in1 * 200, lerp(150, 110, liten), lerp(1, 0.7, liten), inne);
+  ruta($("term"), lerp(910, 1210, liten) + in1 * 200, lerp(150, 110, liten), lerp(1, 0.67, liten), inne);
+  if (inne > 0) {
+    satt($("webbild"), D.webbmapp + D.webb[sista(D.webb, ms)] + ".jpg");
+    if (t < 7.4) {
+      const n = Math.max(0, Math.floor((t - 6.0) * 11)), rad = "ssh kodbox".slice(0, n);
+      $("skarm").innerHTML = `<span style="color:#8fc46a">~ $</span> ${rad}<span style="background:#d4d0c8"> </span>`;
+    } else {
+      $("skarm").innerHTML = terminal(D.terminal[sista(D.termtid, ms)].rader, t > 48.4 && t < 51.2);
+    }
+  }
+  const s1 = syns(t, 48.6, 57.2), s2 = s1;
+  $("s1").textContent = D.kodbox + " spelar i terminalen"; $("s2").textContent = D.webbnamn + " spelar i webbläsaren";
+  $("s1").style.cssText = `left:440px;top:214px;opacity:${s1}`; $("s2").style.cssText = `left:926px;top:560px;opacity:${s2}`;
+
+  // Tekniken.
+  const dia = syns(t, 23.6, 46.2, 0.8);
+  $("diagram").style.opacity = $("rubrik").style.opacity = dia;
+  const VW = [[380, 540], [380, 725], [860, 725]], VK = [[1540, 540], [1540, 725], [1060, 725]];
+  const bak = (v) => [...v].reverse();
+  $("paketen").innerHTML = dia <= 0 ? "" :
+    paket(t, 29.6, 33.0, VK, (f) => f < 0.8 ? "↓" : D.actK, "k") + paket(t, 33.4, 35.4, VW, (f) => f < 0.8 ? "→" : D.actW, "") +
+    paket(t, 37.8, 41.2, bak(VK), D.lageK, "k") + paket(t, 37.8, 41.2, bak(VW), D.lageW, "");
+  const redoK = t > 33.0, redoW = t > 35.4, klar = t > 36.4;
+  $("rundan").innerHTML = t < 29 ? "" : `<span style="color:#d8c391">runda ${D.runda}</span><br>${esc(D.kodbox.split(" ")[0])} ${redoK ? "↓" : "…"}   ${esc(D.webbnamn.split(" ")[0])} ${redoW ? "→" : "…"}` + (klar ? `<br><span style="color:#8fc46a">avgjord</span>` : "");
+  $("tornet").style.borderColor = klar && t < 38.4 ? "#8fc46a" : "#8d7a52";
+  $("tornet").style.boxShadow = `0 0 ${60 * syns(t, 36.2, 38.6, 0.6)}px #8fc46a88`;
+
+  // Texten.
+  const rad = TEXTER.find(([a, b]) => t >= a && t <= b);
+  $("text").textContent = rad ? rad[2].replace("{webb}", D.webbnamn).replace("{kodbox}", D.kodbox) : "";
+  $("text").style.opacity = rad ? syns(t, rad[0], rad[1], 0.45) : 0;
+  $("text").style.top = (t < 5.5 ? 130 : t > 23 && t < 46 ? 900 : 860) + "px";
+  $("titel").style.opacity = mellan(t, 58.8, 60); $("vagar").style.opacity = mellan(t, 60, 61);
+  $("svart").style.opacity = Math.max(1 - mellan(t, 0, 1), mellan(t, 64.2, 65));
+  await Promise.all(bilder);
+  return src;
+};
+</script>
