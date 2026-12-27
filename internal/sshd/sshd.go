@@ -129,6 +129,7 @@ func (t *terminal) Window() line.Window {
 	return line.Window{Width: t.pty.Window.Width, Height: t.pty.Window.Height}
 }
 func (t *terminal) WindowChanges() <-chan line.Window { return t.changes }
+func (t *terminal) Resume() []byte                    { return nil }
 func (t *terminal) Context() context.Context          { return t.Session.Context() }
 
 // forwardWindows gör om SSH-bibliotekets fönsterändringar till våra.

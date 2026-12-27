@@ -254,17 +254,20 @@ systemctl restart kodbox-backend
 Använd `install` och inte `cp`: växeln kör fortfarande den gamla binären, och
 `install` byter filen utan att störa den.
 
-De som är inne ser "Ett ögonblick, Kodbox uppdateras ..." och hamnar sedan i
-huvudmenyn i den nya versionen, utan att ringa upp igen. Bra att veta:
+De som är inne ser "Ett ögonblick, Kodbox uppdateras ..." och kommer sedan
+tillbaka till samma skärm i den nya versionen, utan att ringa upp igen. Bra
+att veta:
 
-- **Det man höll på med försvinner.** En halvskriven chattrad är borta, och
-  man börjar om från huvudmenyn. Läsmärken för "Sedan sist" sparas först.
+- **Man kommer tillbaka dit man var.** I chatten är det samma kanal, samma
+  halvskrivna rad och lika långt uppbläddrat. Undermenyer och halvfyllda
+  formulär i sysop-menyn och Mina nycklar börjar om från sin första sida.
+  Läsmärken för "Sedan sist" sparas först.
 - **Det man skriver under bytet kastas**, så att det inte hamnar i fel meny.
 - **Växeln väntar i 60 sekunder** (`restart_wait_seconds`). Är programmet inte
   tillbaka då läggs linjen på. Den som ringer upp under bytet får vänta på
   samma sätt.
-- **Kraschar programmet** gäller samma sak: systemd startar det igen och
-  linjerna hålls.
+- **Kraschar programmet** hålls linjerna också, och systemd startar det
+  igen. Då vet ingen var sessionerna stod, så alla hamnar i huvudmenyn.
 - **Gränser i minnet börjar om**, till exempel antal chattrader per tidsenhet.
 - **Växeln själv går inte att uppdatera utan avbrott.**
   `systemctl restart kodbox-gateway` bryter alla linjer. Det behövs bara när

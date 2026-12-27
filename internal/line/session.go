@@ -32,8 +32,9 @@ type session struct {
 }
 
 // run kör programmet tills användaren lägger på eller linjen bryts, och
-// ger tillbaka avskedet som ska skrivas ut.
-func (r *session) run(app ui.App) string {
+// ger tillbaka avskedet som ska skrivas ut och var i programmet
+// sessionen stod.
+func (r *session) run(app ui.App) (farewell string, position []byte) {
 	ctx, cancel := context.WithCancel(r.term.Context())
 	defer cancel()
 	r.ctx = ctx
@@ -59,8 +60,10 @@ func (r *session) run(app ui.App) string {
 	)
 
 	if !r.srv.add(r) {
+		// Programmet håller på att stängas. Platsen från förra
+		// omstarten får följa med till nästa försök.
 		r.restarting.Store(true)
-		return ""
+		return "", r.term.Resume()
 	}
 	defer r.srv.remove(r)
 
@@ -102,10 +105,11 @@ func (r *session) run(app ui.App) string {
 		r.srv.log.Error("gränssnittet avslutades med fel", "fel", err)
 	}
 	if app, ok := final.(ui.App); ok {
+		position = app.Position()
 		app.Close()
-		return app.Farewell()
+		return app.Farewell(), position
 	}
-	return ""
+	return "", nil
 }
 
 // join gör en gäst till en inloggad session. Anropas av gränssnittet när

@@ -60,12 +60,14 @@ func (g *Gateway) Serve(t line.Terminal) {
 	}()
 
 	size := t.Window()
+	var resume []byte // var i programmet sessionen stod när det stängdes
 	for first := true; ; first = false {
-		conn := g.connect(t, input, &size, first)
+		conn := g.connect(t, input, &size, resume, first)
 		if conn == nil {
 			return
 		}
-		ended := g.relay(t, conn, input, &size)
+		var ended bool
+		ended, resume = g.relay(t, conn, input, &size)
 		conn.Close()
 		if ended {
 			return
@@ -78,14 +80,14 @@ func (g *Gateway) Serve(t line.Terminal) {
 // connect ringer upp programmet bakom och presenterar terminalen. Svarar
 // det inte görs nya försök tills tiden är ute. Det användaren skriver
 // under tiden kastas, så att det inte hamnar i fel meny efteråt.
-func (g *Gateway) connect(t line.Terminal, input <-chan []byte, size *line.Window, first bool) net.Conn {
+func (g *Gateway) connect(t line.Terminal, input <-chan []byte, size *line.Window, resume []byte, first bool) net.Conn {
 	deadline := time.Now().Add(g.wait)
 	retry := time.NewTicker(250 * time.Millisecond)
 	defer retry.Stop()
 	told := !first // vid en omstart har användaren redan fått besked
 	for {
 		if conn, err := net.DialTimeout("unix", g.socket, time.Second); err == nil {
-			if g.greet(conn, t, *size) == nil {
+			if g.greet(conn, t, *size, resume) == nil {
 				return conn
 			}
 			conn.Close()
@@ -114,13 +116,14 @@ func (g *Gateway) connect(t line.Terminal, input <-chan []byte, size *line.Windo
 	}
 }
 
-func (g *Gateway) greet(conn net.Conn, t line.Terminal, size line.Window) error {
+func (g *Gateway) greet(conn net.Conn, t line.Terminal, size line.Window, resume []byte) error {
 	payload, err := json.Marshal(hello{
 		Key:    strings.TrimSpace(string(ssh.MarshalAuthorizedKey(t.Key()))),
 		Client: t.ClientKey(),
 		Env:    t.Environ(),
 		Width:  size.Width,
 		Height: size.Height,
+		Resume: resume,
 	})
 	if err != nil {
 		return err
@@ -131,18 +134,26 @@ func (g *Gateway) greet(conn net.Conn, t line.Terminal, size line.Window) error 
 // relay skickar tangenttryckningar till programmet och skärmtext till
 // terminalen. Svaret är sant när samtalet är slut: programmet bad växeln
 // lägga på, eller klienten försvann. Falskt betyder att programmet
-// försvann och att linjen ska hållas.
-func (g *Gateway) relay(t line.Terminal, conn net.Conn, input <-chan []byte, size *line.Window) (ended bool) {
-	done := make(chan bool, 1)
+// försvann och att linjen ska hållas. Hann programmet säga var sessionen
+// stod följer det med som resume.
+func (g *Gateway) relay(t line.Terminal, conn net.Conn, input <-chan []byte, size *line.Window) (ended bool, resume []byte) {
+	type result struct {
+		ended  bool
+		resume []byte
+	}
+	done := make(chan result, 1)
 	go func() {
 		for {
 			kind, payload, err := readFrame(conn)
 			switch {
-			case err != nil || kind == frameRestart:
-				done <- false
+			case err != nil:
+				done <- result{}
+				return
+			case kind == frameRestart:
+				done <- result{resume: payload}
 				return
 			case kind == frameExit:
-				done <- true
+				done <- result{ended: true}
 				return
 			case kind == frameData:
 				// En klient som inte tar emot ska inte kunna hålla en
@@ -151,7 +162,7 @@ func (g *Gateway) relay(t line.Terminal, conn net.Conn, input <-chan []byte, siz
 				_, err := t.Write(payload)
 				stuck.Stop()
 				if err != nil {
-					done <- true
+					done <- result{ended: true}
 					return
 				}
 			}
@@ -163,17 +174,18 @@ func (g *Gateway) relay(t line.Terminal, conn net.Conn, input <-chan []byte, siz
 		case data := <-input:
 			if writeFrame(conn, frameData, data) != nil {
 				conn.Close()
-				return <-done
+				r := <-done
+				return r.ended, r.resume
 			}
 		case w := <-t.WindowChanges():
 			*size = w
 			if payload, err := json.Marshal(window{w.Width, w.Height}); err == nil {
 				writeFrame(conn, frameWindow, payload)
 			}
-		case ended := <-done:
-			return ended
+		case r := <-done:
+			return r.ended, r.resume
 		case <-t.Context().Done():
-			return true
+			return true, nil
 		}
 	}
 }

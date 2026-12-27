@@ -104,12 +104,15 @@ func (b *Backend) serve(conn net.Conn) {
 	defer term.stop()
 	go term.readLoop()
 
-	restarting := b.lines.Serve(term)
+	restarting, position := b.lines.Serve(term)
 
 	// Hinner inte växeln ta emot beskedet stängs anslutningen ändå.
 	conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	if restarting {
-		term.send(frameRestart, nil)
+		if len(position) > maxFrame {
+			position = nil
+		}
+		term.send(frameRestart, position)
 	} else {
 		term.send(frameExit, nil)
 	}
@@ -214,5 +217,6 @@ func (t *remoteTerm) Window() line.Window {
 }
 
 func (t *remoteTerm) WindowChanges() <-chan line.Window { return t.changes }
+func (t *remoteTerm) Resume() []byte                    { return t.hello.Resume }
 func (t *remoteTerm) Context() context.Context          { return t.ctx }
 func (t *remoteTerm) Close() error                      { return t.conn.Close() }

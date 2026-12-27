@@ -10,6 +10,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -45,6 +46,19 @@ type Conn struct {
 	// Join anropas när en gäst har fått ett konto, och gör sessionen
 	// till en inloggad session.
 	Join func(core.Account) (*hub.Client, error)
+
+	// Resume är platsen sessionen stod på när Kodbox senast startades
+	// om, så som App.Position gav den. Tom betyder börja från början.
+	Resume []byte
+}
+
+// Position är var i programmet en session står. Den följer med över en
+// omstart av Kodbox, så att man kommer tillbaka dit man var.
+type Position struct {
+	Screen  string `json:"screen"`
+	Channel int64  `json:"channel,omitempty"` // chatten: vilken kanal
+	Input   string `json:"input,omitempty"`   // chatten: den halvskrivna raden
+	Offset  int    `json:"offset,omitempty"`  // chatten: hur långt upp man har bläddrat
 }
 
 // KickMsg skickas utifrån när linjen ska brytas.
@@ -112,7 +126,44 @@ func New(deps Deps, conn Conn) App {
 		return App{env: e, screen: newGuest(e)}
 	}
 	e.account, e.client = *conn.Account, conn.Client
-	return App{env: e, screen: newMenu(e)}
+	return App{env: e, screen: resume(e, conn.Resume)}
+}
+
+// resume öppnar skärmen sessionen stod på före en omstart. Platsen är
+// bara en önskan: allt den pekar på kontrolleras som vanligt, och går
+// det inte att komma dit hamnar man i huvudmenyn.
+func resume(e *env, saved []byte) screen {
+	var pos Position
+	if len(saved) == 0 || json.Unmarshal(saved, &pos) != nil {
+		return newMenu(e)
+	}
+	switch pos.Screen {
+	case "chat":
+		return resumeChat(e, pos)
+	case "who":
+		return newWho(e)
+	case "keys":
+		return newKeys(e)
+	case "sysop":
+		if e.account.IsSysop() {
+			return newSysop(e)
+		}
+	}
+	return newMenu(e)
+}
+
+// Position är platsen att komma tillbaka till efter en omstart. Den är
+// tom för en gäst och i huvudmenyn.
+func (a App) Position() []byte {
+	s, ok := a.screen.(interface{ position() Position })
+	if !ok || a.env.client == nil {
+		return nil
+	}
+	data, err := json.Marshal(s.position())
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 // Farewell är avskedet som ska skrivas ut när programmet har avslutats.
@@ -126,7 +177,12 @@ func (a App) Close() {
 	}
 }
 
-func (a App) Init() tea.Cmd { return nil }
+func (a App) Init() tea.Cmd {
+	if s, ok := a.screen.(interface{ init() tea.Cmd }); ok {
+		return s.init()
+	}
+	return nil
+}
 
 func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {

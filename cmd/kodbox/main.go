@@ -176,7 +176,7 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	lines := newApp(cfg, db, log)
 	srv, err := sshd.New(cfg, log, func(t line.Terminal) {
-		if lines.Serve(t) {
+		if restarting, _ := lines.Serve(t); restarting {
 			fmt.Fprintln(t, line.RestartNotice)
 			fmt.Fprintln(t, "NO CARRIER")
 		}

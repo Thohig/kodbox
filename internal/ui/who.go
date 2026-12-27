@@ -58,3 +58,5 @@ func (w *who) view() string {
 	}
 	return b.String()
 }
+
+func (*who) position() Position { return Position{Screen: "who"} }

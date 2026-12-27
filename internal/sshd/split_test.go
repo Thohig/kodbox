@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -55,9 +56,9 @@ func TestBackendRestartKeepsEveryoneOnTheLine(t *testing.T) {
 
 	// Den nya versionen startar.
 	b.startBackend()
-	åsa.expect("Välkommen, Åsa!")
-	bo.expect("Välkommen, Bo!")
-	bo.expect("▓▒░ KODBOX ░▒▓") // Bo har fortfarande sin smala terminal
+	åsa.expect("Chatt #allmänt") // Åsa stod i chatten och kommer tillbaka dit
+	åsa.expect("Bo: Bo före")
+	bo.expect("Chatt #allmänt")
 	guest.expect("Kod:")
 	time.Sleep(300 * time.Millisecond)
 	for _, tm := range []*term{åsa, bo, guest} {
@@ -73,9 +74,7 @@ func TestBackendRestartKeepsEveryoneOnTheLine(t *testing.T) {
 	}
 
 	// Allt fungerar som förut, och historiken finns kvar.
-	åsa.press("c")
 	åsa.expect("Åsa: Skrivet före uppdateringen")
-	bo.press("c")
 	bo.expect("Åsa: Skrivet före uppdateringen")
 	bo.typeLine("Skrivet efter")
 	åsa.expect("Bo: Skrivet efter")
@@ -102,6 +101,8 @@ func TestBackendCrashKeepsTheLine(t *testing.T) {
 	if tm.altScreen() {
 		t.Fatal("växeln återställde inte terminalen efter kraschen")
 	}
+	// Efter en krasch vet ingen var sessionen stod, så den börjar om
+	// i huvudmenyn.
 	b.startBackend()
 	tm.expect("Välkommen, Åsa!")
 	if tm.hungUp() {
@@ -162,4 +163,76 @@ func TestWindowResize(t *testing.T) {
 	if strings.Contains(tm.text(), "▓▒░") {
 		t.Fatal("den smala logotypen står kvar efter att fönstret blev större")
 	}
+}
+
+func TestRestartComesBackToTheSamePlace(t *testing.T) {
+	b := startSplitBBS(t, func(cfg *config.Config) { cfg.Limits.ChatMessages = 1000 })
+	åsaAccount, åsaKey := b.member("Åsa")
+	sysopKey := newSigner(t)
+	if _, err := b.core.CreateSysop("Chef", sysopKey.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	kod, err := b.core.CreateChannel(b.sysop.ID, "kod", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 250; i++ {
+		if _, err := b.core.Post(b.sysop.ID, kod.ID, fmt.Sprintf("rad nummer %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Åsa står i #kod, uppbläddrad förbi det som hämtas först, med en
+	// halvskriven rad. Hon har en smal terminal.
+	åsa := b.dial("x", åsaKey, 38, 20)
+	åsa.expect("Lägg på")
+	åsa.press("c")
+	åsa.expect("rad nummer 250")
+	for i := 0; i < 12; i++ {
+		åsa.press("\x1b[5~") // PgUp
+	}
+	åsa.expect("äldre rader")
+	time.Sleep(500 * time.Millisecond) // låt bläddringen stanna
+	var top int
+	if _, err := fmt.Sscanf(strings.SplitN(åsa.text(), "rad nummer ", 2)[1], "%d", &top); err != nil || top > 140 {
+		t.Fatalf("Åsa ska stå förbi de 100 senaste raderna, översta raden är %d (%v)", top, err)
+	}
+	åsa.press("jag håller på att skr")
+	åsa.expect("> jag håller på att skr")
+	time.Sleep(300 * time.Millisecond)
+	before := åsa.text()
+
+	// De andra står på var sin skärm.
+	who, keys, sysop := b.dial("x", åsaKey, 80, 24), b.dial("x", åsaKey, 80, 24), b.dial("x", sysopKey, 80, 24)
+	for tm, key := range map[*term]string{who: "v", keys: "n", sysop: "s"} {
+		tm.expect("Lägg på")
+		tm.press(key)
+	}
+	who.expect("Vilka är inne")
+	keys.expect("Mina nycklar")
+	sysop.expect("inbjudningskod")
+	time.Sleep(200 * time.Millisecond)
+	whoTitle, keysTitle, sysopTitle := firstLine(who), firstLine(keys), firstLine(sysop)
+
+	b.stopBackend()
+	åsa.expect("Ett ögonblick, Kodbox uppdateras")
+	b.startBackend()
+
+	åsa.expect("> jag håller på att skr")
+	time.Sleep(300 * time.Millisecond)
+	if after := åsa.text(); after != before {
+		t.Fatalf("skärmen före omstarten:\n%s\noch efter:\n%s", before, after)
+	}
+	for tm, title := range map[*term]string{who: whoTitle, keys: keysTitle, sysop: sysopTitle} {
+		tm.expect(title)
+	}
+
+	// Raden går att skriva färdigt och skicka.
+	åsa.press("iva\r")
+	åsa.expect("Åsa: jag håller på att skriva")
+	_ = åsaAccount
+}
+
+func firstLine(tm *term) string {
+	return strings.TrimRight(strings.SplitN(tm.text(), "\n", 2)[0], " ")
 }

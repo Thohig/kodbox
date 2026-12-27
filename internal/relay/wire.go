@@ -27,7 +27,7 @@ const (
 	frameData    = 'd' // åt båda håll: tangenttryckningar respektive skärmtext
 	frameWindow  = 'w' // växeln → programmet: ny fönsterstorlek (JSON)
 	frameExit    = 'x' // programmet → växeln: sessionen är slut, lägg på
-	frameRestart = 'r' // programmet → växeln: jag startas om, håll linjen
+	frameRestart = 'r' // programmet → växeln: jag startas om, håll linjen (innehåll: platsen i programmet)
 
 	maxFrame = 64 * 1024
 )
@@ -40,6 +40,10 @@ type hello struct {
 	Env    []string `json:"env"`
 	Width  int      `json:"width"`
 	Height int      `json:"height"`
+
+	// Resume är platsen i programmet som det förra programmet uppgav
+	// när det stängdes. Växeln bär den bara vidare, utan att tolka den.
+	Resume []byte `json:"resume,omitempty"`
 }
 
 type window struct {

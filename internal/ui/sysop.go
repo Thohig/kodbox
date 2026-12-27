@@ -363,3 +363,5 @@ func (s *sysop) viewLog() string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+func (*sysop) position() Position { return Position{Screen: "sysop"} }

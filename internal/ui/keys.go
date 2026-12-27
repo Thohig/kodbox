@@ -137,3 +137,5 @@ func (k *keys) view() string {
 	}
 	return b.String()
 }
+
+func (*keys) position() Position { return Position{Screen: "keys"} }

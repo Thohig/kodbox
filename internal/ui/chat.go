@@ -81,7 +81,11 @@ type draftTick struct{ owner *chat }
 
 // newChat öppnar chatten i den första kanalen som har något nytt,
 // annars i den första kanalen.
-func newChat(e *env) *chat {
+func newChat(e *env) *chat { return openChat(e, 0) }
+
+// openChat öppnar chatten i den givna kanalen om den finns, annars som
+// newChat. Bara kanalen man hamnar i räknas som läst.
+func openChat(e *env, channelID int64) *chat {
 	c := &chat{env: e, unread: map[int64]int{}, drafts: map[int64]draft{}, input: newInput("> ", e.deps.Limits.ChatMaxLength)}
 	news, err := e.deps.Core.SinceLast(e.account.ID, 0)
 	if err != nil {
@@ -91,18 +95,44 @@ func newChat(e *env) *chat {
 		c.unread[n.Channel.ID] = n.Unread
 	}
 	c.loadChannels()
-	start := 0
+	start, found := 0, false
 	for i, ch := range c.channels {
-		if c.unread[ch.ID] > 0 {
+		if c.unread[ch.ID] > 0 && !found {
+			start, found = i, true
+		}
+	}
+	for i, ch := range c.channels {
+		if ch.ID == channelID {
 			start = i
-			break
 		}
 	}
 	c.open(start)
 	return c
 }
 
-func (c *chat) init() tea.Cmd { return c.tick() }
+// resumeChat öppnar chatten där man stod före en omstart: samma kanal,
+// samma halvskrivna rad och lika långt uppbläddrad.
+func resumeChat(e *env, pos Position) *chat {
+	c := openChat(e, pos.Channel)
+	c.input.SetValue(pos.Input)
+	c.input.CursorEnd()
+	// Hämta så mycket äldre historik som behövs för att nå dit.
+	for c.offset = max(pos.Offset, 0); ; {
+		c.render()
+		if c.offset <= len(c.lines)-c.rows() || !c.more {
+			break
+		}
+		c.loadOlder()
+	}
+	c.offset = min(c.offset, max(len(c.lines)-c.rows(), 0))
+	return c
+}
+
+func (c *chat) position() Position {
+	return Position{Screen: "chat", Channel: c.channel().ID, Input: c.input.Value(), Offset: c.offset}
+}
+
+func (c *chat) init() tea.Cmd { return tea.Batch(c.tick(), c.draftChanged()) }
 
 func (c *chat) tick() tea.Cmd {
 	return tea.Tick(readInterval, func(time.Time) tea.Msg { return chatTick{c} })

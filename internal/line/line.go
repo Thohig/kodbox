@@ -39,6 +39,7 @@ type Terminal interface {
 	Environ() []string // klientens miljö, med TERM
 	Window() Window    // fönstrets storlek vid start
 	WindowChanges() <-chan Window
+	Resume() []byte           // platsen i programmet före en omstart, se Serve
 	Context() context.Context // avbryts när klienten försvinner
 	Close() error             // bryter anslutningen direkt
 }
@@ -73,10 +74,12 @@ func New(cfg config.Config, c *core.Core, h *hub.Hub, log *slog.Logger) *Server 
 }
 
 // Serve kör Kodbox för terminalen tills användaren lägger på eller linjen
-// bryts, och skriver avskedet. Svaret är sant om sessionen avslutades för
-// att programmet stängs (Shutdown). Då har inget avsked skrivits, och den
-// som anropar avgör vad användaren ska få se.
-func (s *Server) Serve(t Terminal) (restarting bool) {
+// bryts, och skriver avskedet. restarting är sant om sessionen avslutades
+// för att programmet stängs (Shutdown). Då har inget avsked skrivits, och
+// den som anropar avgör vad användaren ska få se. position är då var i
+// programmet sessionen stod. Ges den till nästa Serve genom
+// Terminal.Resume kommer användaren tillbaka dit.
+func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 	key, ip := t.Key(), t.ClientKey()
 	window := t.Window()
 	if window.Width <= 0 || window.Height <= 0 {
@@ -84,7 +87,7 @@ func (s *Server) Serve(t Terminal) (restarting bool) {
 		// omdirigerad inmatning) uppger 0x0. Räkna med en vanlig terminal.
 		window = Window{80, 24}
 	}
-	conn := ui.Conn{Key: key, IP: ip, Width: window.Width, Height: window.Height}
+	conn := ui.Conn{Key: key, IP: ip, Width: window.Width, Height: window.Height, Resume: t.Resume()}
 	run := &session{srv: s, term: t, window: window}
 
 	account, err := s.core.Login(key)
@@ -93,30 +96,30 @@ func (s *Server) Serve(t Terminal) (restarting bool) {
 		client, err := s.hub.Join(account, core.Fingerprint(key))
 		if err != nil {
 			say(t, capitalize(err.Error())+".")
-			return false
+			return false, nil
 		}
 		conn.Account, conn.Client = &account, client
 		run.client = client
 	case errors.Is(err, core.ErrUnknownKey):
 		if !s.guestsPerIP.Acquire(ip) {
 			say(t, "För många oregistrerade anslutningar från din adress.")
-			return false
+			return false, nil
 		}
 		defer s.guestsPerIP.Release(ip)
 		if !s.guestsTotal.Acquire("alla") {
 			say(t, "Det är fullt i väntrummet. Försök igen om en stund.")
-			return false
+			return false, nil
 		}
 		run.leaveGuests = sync.OnceFunc(func() { s.guestsTotal.Release("alla") })
 		defer run.leaveGuests()
 		conn.Join = run.join
 	case errors.Is(err, core.ErrDisabled):
 		say(t, "Kontot är avstängt.")
-		return false
+		return false, nil
 	default:
 		s.log.Error("inloggning", "fel", err)
 		say(t, "Tekniskt fel. Försök igen senare.")
-		return false
+		return false, nil
 	}
 
 	name := "gäst"
@@ -124,17 +127,17 @@ func (s *Server) Serve(t Terminal) (restarting bool) {
 		name = conn.Account.Name
 	}
 	s.log.Info("uppkopplad", "konto", name, "ip", ip)
-	farewell := run.run(ui.New(ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate}, conn))
+	farewell, position := run.run(ui.New(ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate}, conn))
 	s.log.Info("nedkopplad", "konto", name, "ip", ip)
 
 	if run.restarting.Load() {
-		return true
+		return true, position
 	}
 	if farewell != "" {
 		say(t, farewell)
 	}
 	say(t, "NO CARRIER")
-	return false
+	return false, nil
 }
 
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar
