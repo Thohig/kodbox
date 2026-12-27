@@ -804,7 +804,7 @@ func (p *towerPlay) now(me ormtornet.Player, add func(string)) {
 			add(styleKey.Render("S tar fram ditt gömda guld."))
 		}
 	}
-	if st.Dark > 0 {
+	if st.Blind() {
 		add(styleDim.Render("Du ser inga dörrar i mörkret. Pröva dig fram."))
 	}
 	if st.Pull != "" {

@@ -159,3 +159,40 @@ func TestPartyLive(t *testing.T) {
 	cia.expect("ledde kanalen")
 	t.Logf("slutet\n%s\n%s", bo.text(), cia.text())
 }
+
+// TestPartyTakeoverLive: röstar ingen tar tornet över, nästa röst tar
+// tillbaka vandraren, och efter tio tysta rundor är vandringen slut.
+func TestPartyTakeoverLive(t *testing.T) {
+	url := os.Getenv("KODBOX_TOWER")
+	if url == "" {
+		t.Skip("KODBOX_TOWER är inte satt")
+	}
+	b := startBBSWith(t, false, func(cfg *config.Config) {
+		cfg.Ormtornet.Server, cfg.Limits.ChatMessages = url, 1000
+	})
+	_, key := b.member("Bo")
+	bo := b.dial("x", key, 100, 30)
+	bo.expect("Lägg på")
+	bo.press("c")
+	bo.expect("Här är det tomt")
+	bo.typeLine("/torn")
+	bo.waitLong("Rösta om draget")
+	// Två hela rundor, och på en riktig server är de upp till 40 sekunder.
+	for end := time.Now().Add(90 * time.Second); time.Now().Before(end) && !strings.Contains(bo.text(), "Tornet styr stegen"); time.Sleep(50 * time.Millisecond) {
+		if strings.Contains(bo.text(), "svarar inte") {
+			t.Fatalf("förbindelsen bröts\n%s", bo.text())
+		}
+	}
+	bo.expect("Tornet styr stegen")
+	t.Logf("tornet styr\n%s", bo.text())
+	bo.typeLine("/vänta")
+	bo.expect("/vänta")
+	bo.waitLong("Rösta om draget")
+	bo.never("Tornet styr stegen")
+	t.Logf("tillbaka\n%s", bo.text())
+	for end := time.Now().Add(50 * time.Second); time.Now().Before(end) && !strings.Contains(bo.text(), "Ingen hade röstat"); {
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("slutet\n%s", bo.text())
+	bo.expect("Ingen hade röstat")
+}

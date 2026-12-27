@@ -39,7 +39,7 @@ type Pace struct {
 	Grace  time.Duration // när alla som brukar rösta har gjort det
 }
 
-var DefaultPace = Pace{Window: 10 * time.Second, Grace: 2 * time.Second}
+var DefaultPace = Pace{Window: 5 * time.Second, Grace: 2 * time.Second}
 
 // Vote är ett drag och de som vill ha det.
 type Vote struct {
@@ -240,7 +240,7 @@ func (m *Manager) vote(channelID, accountID int64, name, act string) (bool, erro
 	if w.view.Chosen != "" {
 		return false, ErrChosen
 	}
-	if way, ok := directions[act]; ok && st.Dark == 0 {
+	if way, ok := directions[act]; ok && !st.Blind() {
 		if r, known := Here(st); known && !r.Doors[way] && r.Exit != way {
 			return false, ErrDoor
 		}

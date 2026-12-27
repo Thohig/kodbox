@@ -54,6 +54,8 @@ type Client struct {
 
 	// RetryWait är pausen innan en bruten förbindelse försöks igen.
 	RetryWait time.Duration
+	// WriteWait är hur länge ett meddelande till tornet får ta att skicka.
+	WriteWait time.Duration
 
 	mu      sync.Mutex
 	hall    Hall
@@ -76,7 +78,7 @@ func New(server, origin string) (*Client, error) {
 	if o, err := url.Parse(origin); err != nil || o.Scheme == "" || o.Host == "" {
 		return nil, fmt.Errorf("ormtornet: origin %q ska vara en adress som ssh://kodbox", origin)
 	}
-	return &Client{base: base, origin: origin, RetryWait: 2 * time.Second, http: &http.Client{
+	return &Client{base: base, origin: origin, RetryWait: 2 * time.Second, WriteWait: 10 * time.Second, http: &http.Client{
 		Timeout: 15 * time.Second,
 		// Tornets nyckel ska aldrig följa med till en annan adress.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

@@ -133,3 +133,34 @@ func TestCloseStopsEverything(t *testing.T) {
 		}
 	}
 }
+
+// Tornet frågar ibland om vandraren är kvar. Den som inte har skickat något
+// på en stund ska ändå kunna svara, och inte tappa förbindelsen.
+func TestPingWhenIdle(t *testing.T) {
+	srv := towertest.New(t)
+	c := client(t, srv, towertest.Origin)
+	c.WriteWait = 30 * time.Millisecond
+	hall, err := c.Hall(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := c.Enter(hall.Towers[0], ormtornet.NewWanderer())
+	defer p.Close()
+	until(t, p, inPhase(ormtornet.PhaseLobby))
+	time.Sleep(3 * c.WriteWait)
+	srv.Ping()
+	quiet := time.After(300 * time.Millisecond)
+	for {
+		select {
+		case event := <-p.Events():
+			if _, lost := event.(ormtornet.Lost); lost {
+				t.Fatal("förbindelsen bröts när tornet frågade")
+			}
+		case <-quiet:
+			if n := len(srv.Joins()); n != 1 {
+				t.Fatalf("gick in %d gånger", n)
+			}
+			return
+		}
+	}
+}

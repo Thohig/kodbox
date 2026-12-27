@@ -167,7 +167,7 @@ func partyWays(st ormtornet.State) string {
 	var out []string
 	r, known := party.Here(st)
 	switch {
-	case st.Dark > 0:
+	case st.Blind():
 		out = append(out, "Mörkt, inga dörrar syns")
 	case known:
 		for i, act := range []string{ormtornet.ActNorth, ormtornet.ActEast, ormtornet.ActSouth, ormtornet.ActWest} {

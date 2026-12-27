@@ -120,6 +120,16 @@ func (s *Server) Drop() {
 	}
 }
 
+// Ping frågar alla förbindelser om de lever, som det riktiga tornet gör.
+func (s *Server) Ping() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ping := websocket.Codec{Marshal: func(any) ([]byte, byte, error) { return nil, websocket.PingFrame, nil }}
+	for ws := range s.conns {
+		ping.Send(ws, nil)
+	}
+}
+
 // Close stänger tornet för gott, med besked till dem som är där.
 func (s *Server) Close() {
 	s.mu.Lock()

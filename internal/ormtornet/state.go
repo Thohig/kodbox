@@ -86,6 +86,7 @@ type State struct {
 	Cellar    int  `json:"cellar"`
 	Poison    int  `json:"poison"`
 	Dark      int  `json:"dark"`
+	DarkDoors bool `json:"morkerDorrar"` // kartritaren ser dörrarna i sitt rum också i mörkret
 	Gaze      int  `json:"blick"`
 	Bounty    int  `json:"skottpeng"`
 	Whetted   int  `json:"slipad"`
@@ -272,6 +273,9 @@ func (s State) Me() (Player, bool) {
 	}
 	return Player{}, false
 }
+
+// Blind säger om vandraren står i mörker och inte ser rummets dörrar.
+func (s State) Blind() bool { return s.Dark > 0 && !s.DarkDoors }
 
 // valid kontrollerar det som annars kunde göra kartan orimligt stor.
 func (s State) valid() bool { return s.Size > 0 && s.Size <= 99 }

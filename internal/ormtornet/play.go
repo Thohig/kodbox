@@ -18,10 +18,7 @@ const maxMessage = 8 << 20
 
 // pulseEvery är hur ofta tornet får veta att någon är kvar. En förbindelse
 // som är död utan att ha stängts märks också då.
-const (
-	pulseEvery = time.Minute
-	writeWait  = 10 * time.Second
-)
+const pulseEvery = time.Minute
 
 // Play är en vandrares plats i ett torn. Bryts förbindelsen ansluter den
 // igen som samma vandrare, tills Close anropas eller tornet säger nej.
@@ -198,11 +195,14 @@ func (p *Play) write(ws *websocket.Conn, first []byte, done <-chan struct{}) {
 	pulse := time.NewTicker(pulseEvery)
 	defer pulse.Stop()
 	for b := first; ; {
-		ws.SetWriteDeadline(time.Now().Add(writeWait))
+		ws.SetWriteDeadline(time.Now().Add(p.client.WriteWait))
 		if websocket.Message.Send(ws, string(b)) != nil {
 			ws.Close()
 			return
 		}
+		// Gränsen gäller också svaren på tornets ping, som skickas från
+		// läsningen. Står den kvar bryts förbindelsen vid nästa ping.
+		ws.SetWriteDeadline(time.Time{})
 		select {
 		case b = <-p.out:
 		case <-pulse.C:

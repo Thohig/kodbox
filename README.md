@@ -663,7 +663,7 @@ huvudmenyn.
 vandrare som hela kanalen styr. Var och en röstar om rundans drag: `/norr`,
 `/öster`, `/söder`, `/väster` (eller `/n`, `/ö`, `/s`, `/v`), `/ta`, `/anfall`,
 `/drick`, `/dra` eller `/vänta`. Det går att ändra sig. Flest röster gäller,
-och vid lika det drag som fick en röst först. Draget skickas tio sekunder
+och vid lika det drag som fick en röst först. Draget skickas fem sekunder
 efter första rösten, eller två sekunder efter att alla som har röstat de
 senaste rundorna är klara. Röstar ingen på två rundor styr tornet, och efter
 tio är vandringen slut. `/karta` visar rummen ni har sett, och `/torn sluta`
