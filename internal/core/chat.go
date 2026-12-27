@@ -165,7 +165,7 @@ func (c *Core) postMessage(m Message, extra func(tx *sql.Tx, messageID int64) er
 		return Message{}, ErrTooLong
 	}
 	// Python har redan räknats, när koden startade.
-	if kind != KindPython && kind != KindFilm && c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
+	if kind != KindPython && kind != KindFilm && kind != KindTower && c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
 		return Message{}, ErrTooFast
 	}
 	_, audience, err := c.channel(c.db, actorID, channelID)

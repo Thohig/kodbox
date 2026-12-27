@@ -27,6 +27,7 @@ const (
 	KindPython Kind = "python"
 	KindCalc   Kind = "calc"
 	KindFilm   Kind = "film"
+	KindTower  Kind = "tower"
 )
 
 const (
@@ -214,6 +215,25 @@ func (c *Core) FinishFilm(actorID, channelID int64, code string, frames []string
 	}
 	return c.postMessage(Message{ChannelID: channelID, AccountID: actorID, Kind: KindFilm, Body: code,
 		Detail: frames[len(frames)-1], Frames: frames}, nil)
+}
+
+// TowerChannel kontrollerar att aktören får vara med i den gemensamma
+// vandringen i kanalen: Ormtornet är påslaget, och kanalen går att se.
+func (c *Core) TowerChannel(actorID, channelID int64) error {
+	if err := c.TowerAccess(actorID); err != nil {
+		return err
+	}
+	_, _, err := c.channel(c.db, actorID, channelID)
+	return err
+}
+
+// TowerLine skriver en rad om den gemensamma vandringen i kanalen. Den
+// kommer från servern och räknas inte mot hur fort man får skriva.
+func (c *Core) TowerLine(starterID, channelID int64, body, detail string) (Message, error) {
+	if err := c.TowerChannel(starterID, channelID); err != nil {
+		return Message{}, err
+	}
+	return c.post(starterID, channelID, KindTower, body, runDetail(sanitize.Code(detail)), nil)
 }
 
 // parsePoll delar upp "Vad äter vi? pizza, sushi" i frågan och svaren.

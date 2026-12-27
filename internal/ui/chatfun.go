@@ -27,6 +27,8 @@ func messageLead(m core.Message) (tag, sep string) {
 		return "[slant] ", " "
 	case core.KindCalc:
 		return "[räkna] ", ": "
+	case core.KindTower:
+		return "[torn] ", " "
 	case core.KindFilm:
 		return "[film] ", ": "
 	case core.KindPython:
@@ -86,6 +88,8 @@ func (c *chat) post(text string) error {
 				body = emote[1] + " " + rest
 			}
 			_, err = k.Emote(me, channel, body)
+		} else if act, ok := partyActs[command]; ok && rest == "" {
+			err = c.votePartyAct(act)
 		} else {
 			_, err = k.Post(me, channel, text)
 		}
@@ -161,6 +165,8 @@ func helpLines(rows, width int) []string {
 		{"/räkna 1250 * 1,25", "räkna ut. Även 25% av 200 och sqrt(2)"},
 		{"/python 2**64", "kör en rad Python, om du får köra kod"},
 		{"/film ['*'*i for i in range(9)]", "Python som ritar en bild i taget"},
+		{"/torn", "vandra ihop i Ormtornet. /torn sluta"},
+		{"/norr /ta /anfall", "rösta om vandrarens drag. /karta"},
 		{"/fråga Fika? ja, nej", "starta en omröstning"},
 		{"/rösta 1", "rösta, eller ändra din röst"},
 		{"/klar", "avsluta din omröstning"},

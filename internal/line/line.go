@@ -30,6 +30,7 @@ import (
 	"kodbox/internal/limits"
 	"kodbox/internal/mail"
 	"kodbox/internal/ormtornet"
+	"kodbox/internal/party"
 	"kodbox/internal/repo"
 	"kodbox/internal/sysinfo"
 	"kodbox/internal/ui"
@@ -75,7 +76,14 @@ type Server struct {
 	Files   *files.Store      // satt när filarkivet är påslaget på servern
 	Tower   *ormtornet.Client // satt när spelet Ormtornet är påslaget på servern
 	Weather *weather.Client   // satt när väderrutan är påslagen på servern
-	server  *sysinfo.Reader
+
+	// PartyPace är hur länge rösterna i den gemensamma vandringen samlas
+	// in. Tomt är det vanliga.
+	PartyPace party.Pace
+	partyOnce sync.Once
+	party     *party.Manager // nil utan Ormtornet
+
+	server *sysinfo.Reader
 
 	guestsTotal *limits.Slots // gäster på kodskärmen totalt
 	guestsPerIP *limits.Slots
@@ -179,15 +187,35 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 	return false, nil
 }
 
+// startParty gör den gemensamma vandringen i chatten möjlig, om spelet är
+// påslaget.
+func (s *Server) startParty() {
+	if s.Tower == nil {
+		return
+	}
+	s.party = party.New(s.Tower, s.PartyPace, func(channelID, starterID int64) {
+		if audience, err := s.core.ChannelAudience(starterID, channelID); err == nil {
+			s.hub.Party(channelID, audience)
+		}
+	}, func(starterID, channelID int64, body, detail string) {
+		if _, err := s.core.TowerLine(starterID, channelID, body, detail); err != nil {
+			s.log.Warn("raden om vandringen gick inte att skriva", "fel", err)
+		}
+	})
+}
+
 func (s *Server) deps() ui.Deps {
+	s.partyOnce.Do(s.startParty)
 	return ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate,
-		Repos: s.repos, Docs: s.docs, Doors: s.Doors, GitHub: s.GitHub, Mail: s.Mail, Boxes: s.Boxes, Files: s.Files, Tower: s.Tower, Weather: s.Weather, FileLimits: s.cfg.Files.WithDefaults(), MaxProjectBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Host: s.cfg.Host, Server: s.server.Get}
+		Repos: s.repos, Docs: s.docs, Doors: s.Doors, GitHub: s.GitHub, Mail: s.Mail, Boxes: s.Boxes, Files: s.Files, Tower: s.Tower, Party: s.party, Weather: s.Weather, FileLimits: s.cfg.Files.WithDefaults(), MaxProjectBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Host: s.cfg.Host, Server: s.server.Get}
 }
 
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar
 // tills de är klara eller tiden är ute. Nya sessioner avslutas direkt.
 func (s *Server) Shutdown(ctx context.Context) {
 	s.stop()
+	s.partyOnce.Do(func() {})
+	s.party.Close()
 	s.mu.Lock()
 	s.closing = true
 	for run := range s.sessions {

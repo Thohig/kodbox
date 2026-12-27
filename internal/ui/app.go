@@ -30,6 +30,7 @@ import (
 	"kodbox/internal/limits"
 	"kodbox/internal/mail"
 	"kodbox/internal/ormtornet"
+	"kodbox/internal/party"
 	"kodbox/internal/repo"
 	"kodbox/internal/sysinfo"
 	"kodbox/internal/weather"
@@ -51,6 +52,7 @@ type Deps struct {
 	Files           *filestore.Store    // nil = filarkivet är inte påslaget på servern
 	FileLimits      config.Files        // filarkivets gränser, för att visa dem
 	Tower           *ormtornet.Client   // nil = spelet Ormtornet är inte påslaget på servern
+	Party           *party.Manager      // den gemensamma vandringen i chatten, nil utan Ormtornet
 	Weather         *weather.Client     // nil = väderrutan är inte påslagen på servern
 	Host            string              // serverns adress, för att visa hur man klonar
 	MaxProjectBytes int64               // gränsen för ett projekts storlek, 0 = ingen

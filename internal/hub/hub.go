@@ -27,9 +27,10 @@ type (
 		AccountID int64
 		Name      string
 	}
-	ChannelsChanged struct{} // kanaler, projekt eller medlemskap har ändrats
-	AccountChanged  struct{} // det egna kontots funktioner har ändrats
-	BoardChanged    struct{} // något på anslagstavlan har ändrats
+	ChannelsChanged struct{}                  // kanaler, projekt eller medlemskap har ändrats
+	AccountChanged  struct{}                  // det egna kontots funktioner har ändrats
+	BoardChanged    struct{}                  // något på anslagstavlan har ändrats
+	PartyChanged    struct{ ChannelID int64 } // något i kanalens gemensamma vandring har ändrats
 	ProjectActivity struct{ core.ProjectEvent }
 
 	// Drafting är det någon håller på att skriva i en kanal, innan raden
@@ -390,6 +391,19 @@ func (h *Hub) Draft(from *Client, channelID int64, text string, audience []int64
 		select {
 		case c.Events <- event:
 		default:
+		}
+	}
+}
+
+// Party säger till dem som ser kanalen att den gemensamma vandringen har
+// ändrats. Som utkast får det tappas bort: vandringen läses ändå om varje
+// sekund där den visas.
+func (h *Hub) Party(channelID int64, audience []int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if inAudience(audience, c.AccountID) {
+			h.nudgeLocked(c, PartyChanged{channelID})
 		}
 	}
 }

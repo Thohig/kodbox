@@ -14,6 +14,7 @@ import (
 
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
+	"kodbox/internal/party"
 	"kodbox/internal/sanitize"
 )
 
@@ -68,6 +69,9 @@ type chat struct {
 	pick       int
 	films      map[int64]*film // filmer som spelas, per rad
 	filmTimer  bool
+	party      *party.View // den gemensamma vandringen i kanalen, nil om ingen
+	partyTimer bool
+	mapOpen    bool // visar vandringens karta i stället för raderna
 	draftSent  string
 	draftTimer bool
 
@@ -146,7 +150,7 @@ func (c *chat) position() Position {
 	return Position{Screen: "chat", Channel: c.channel().ID, Input: c.input.Value(), Offset: c.offset}
 }
 
-func (c *chat) init() tea.Cmd { return tea.Batch(c.tick(), c.draftChanged()) }
+func (c *chat) init() tea.Cmd { return tea.Batch(c.tick(), c.draftChanged(), c.partyClock()) }
 
 func (c *chat) tick() tea.Cmd {
 	return tea.Tick(readInterval, func(time.Time) tea.Msg { return chatTick{c} })
@@ -206,6 +210,7 @@ func (c *chat) open(index int) {
 	c.messages = messages
 	c.more = len(messages) == chatPage
 	c.loadAccess()
+	c.loadParty()
 	c.linesDirty = true
 	c.markRead()
 }
@@ -299,7 +304,7 @@ func (c *chat) rows() int {
 	if c.listed() {
 		fixed = 3
 	}
-	return max(c.env.bodyHeight()-fixed-len(c.draftLines()), 1)
+	return max(c.env.bodyHeight()-fixed-len(c.draftLines())-len(c.partyLines()), 1)
 }
 
 // replace byter ut en rad som har ändrats eller tagits bort.
@@ -312,10 +317,40 @@ func (c *chat) replace(m core.Message) {
 }
 
 func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
+	next, cmd := c.handle(msg)
+	return next, tea.Batch(cmd, c.partyClock())
+}
+
+func (c *chat) handle(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hub.Posted:
 		c.posted(msg.Message)
 		return c, c.playFilm(msg.Message)
+	case hub.PartyChanged:
+		if msg.ChannelID == c.channel().ID {
+			c.loadParty()
+		}
+		return c, nil
+	case partyTick:
+		if msg.owner == c {
+			c.partyTimer = false
+			c.loadParty()
+		}
+		return c, nil
+	case partyStarted:
+		if msg.owner != c {
+			return c, nil
+		}
+		c.loadParty()
+		if c.message == partyOpens {
+			c.message, c.good = "", false
+		}
+		var cmd tea.Cmd
+		if msg.err != nil {
+			c.message, cmd = fail(msg.err)
+			c.good = false
+		}
+		return c, cmd
 	case filmTick:
 		if msg.owner != c {
 			return c, nil
@@ -361,6 +396,10 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if c.good {
 			c.message, c.good = "", false
+		}
+		if c.mapOpen {
+			c.mapOpen = false
+			return c, nil
 		}
 		if c.help {
 			c.help = false // tangenten stänger bara listan
@@ -582,6 +621,33 @@ func (c *chat) send() (screen, tea.Cmd) {
 		c.input.Reset()
 		c.picking, c.pick, c.message = true, c.current, ""
 		return c, nil
+	case "/torn", "/torn sluta":
+		var cmd tea.Cmd
+		var err error
+		if text == "/torn" {
+			cmd, err = c.startParty()
+		} else {
+			err = c.stopParty()
+		}
+		if err != nil {
+			c.message, cmd = fail(err)
+			c.good = false
+			return c, cmd
+		}
+		c.input.Reset()
+		c.message, c.offset = "", 0
+		if cmd != nil {
+			c.message, c.good = partyOpens, true
+		}
+		return c, cmd
+	case "/karta":
+		if c.party == nil || !c.party.Got {
+			c.message = "Det finns ingen karta. " + capitalizeFirst(party.ErrNone.Error()) + "."
+			return c, nil
+		}
+		c.input.Reset()
+		c.mapOpen, c.message = true, ""
+		return c, nil
 	case "/hjälp", "/hjalp", "/?":
 		c.input.Reset()
 		c.help, c.message = true, ""
@@ -801,7 +867,9 @@ func (c *chat) view() string {
 		window[rows-1] = styleDim.Render("Här är det tomt. Skriv något!")
 	}
 
-	if !c.help && !c.picking {
+	if c.mapOpen && c.party != nil {
+		window = c.partyMap(rows)
+	} else if !c.help && !c.picking {
 		c.addScrollbar(window, start)
 	}
 	if c.help {
@@ -813,7 +881,7 @@ func (c *chat) view() string {
 
 	status := ""
 	switch {
-	case c.help:
+	case c.help, c.mapOpen:
 		status = styleDim.Render("Tryck en tangent för att fortsätta.")
 	case c.message != "" && c.good:
 		status = styleGood.Render(c.message)
@@ -830,7 +898,7 @@ func (c *chat) view() string {
 	if c.selecting || c.picking {
 		input = ""
 	}
-	window = append(window, drafts...)
+	window = append(append(c.partyLines(), window...), drafts...)
 	body := c.onlineLine() + "\n" + strings.Join(window, "\n")
 	if c.listed() {
 		body = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(c.pane()).Render(strings.Join(window, "\n")),

@@ -230,3 +230,25 @@ func TestFinishFilm(t *testing.T) {
 		t.Errorf("%+v", m)
 	}
 }
+
+func TestTowerLine(t *testing.T) {
+	f := newFixture(t)
+	bo, _ := f.member("Bo")
+	channels, _ := f.Channels(bo.ID)
+	ch := channels[0].ID
+	if _, err := f.TowerLine(bo.ID, ch, "startade", ""); err == nil {
+		t.Fatal("utan Ormtornet på servern")
+	}
+	f.opts.Tower = true
+	m, err := f.TowerLine(bo.ID, ch, "ledde kanalen", "★ Ylva\x1b[2J")
+	if err != nil || m.Kind != KindTower || !strings.HasPrefix(m.Detail, "★ Ylva") || strings.Contains(m.Detail, "\x1b") {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if err := f.TowerChannel(bo.ID, 999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("okänd kanal: %v", err)
+	}
+	f.SetFeature(f.sysop.ID, bo.ID, FeatureTower, false)
+	if err := f.TowerChannel(bo.ID, ch); !errors.Is(err, ErrFeatureOff) {
+		t.Fatalf("avstängt för kontot: %v", err)
+	}
+}

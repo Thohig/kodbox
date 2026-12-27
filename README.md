@@ -94,6 +94,7 @@ Du kan också skapa en kod direkt på servern:
 | `/räkna 1250 * 1,25` | Chatten | Räkna ut något |
 | `/python 2**64` | Chatten | Kör en rad Python (om *Köra kod* är påslaget för kontot) |
 | `/film [' ' * x + '>o)' for x in range(30)]` | Chatten | Spela upp bilder som Python ritar (kräver också *Köra kod*) |
+| `/torn`, `/norr`, `/ta`, `/karta` | Chatten | Vandra ihop i Ormtornet (om *Ormtornet* är påslaget för kontot) |
 | `/fråga Mat? pizza, sushi` | Chatten | Starta en omröstning |
 | `/rösta 1`, `/klar` | Chatten | Rösta, och avsluta sin omröstning |
 | `/jag dansar`, `/kram Cia` | Chatten | Visa vad du gör: `* Bo dansar` |
@@ -657,6 +658,19 @@ huvudmenyn.
 - **Bryts något** kommer man tillbaka som samma vandrare: när nätet hackar,
   när Kodbox startas om i delad drift, och från salen om man har lämnat ett
   pågående torn.
+
+**Gemensam vandring i chatten.** `/torn` går in i ett nytt torn med en
+vandrare som hela kanalen styr. Var och en röstar om rundans drag: `/norr`,
+`/öster`, `/söder`, `/väster` (eller `/n`, `/ö`, `/s`, `/v`), `/ta`, `/anfall`,
+`/drick`, `/dra` eller `/vänta`. Det går att ändra sig. Flest röster gäller,
+och vid lika det drag som fick en röst först. Draget skickas tio sekunder
+efter första rösten, eller två sekunder efter att alla som har röstat de
+senaste rundorna är klara. Röstar ingen på två rundor styr tornet, och efter
+tio är vandringen slut. `/karta` visar rummen ni har sett, och `/torn sluta`
+avslutar (den som startade, eller den som får ta bort rader i kanalen).
+Rutan syns för alla i kanalen, men bara den som har Ormtornet påslaget får
+rösta. Det finns högst en gemensam vandring åt gången i hela Kodbox, och den
+överlever inte en omstart.
 
 Slå på det i `kodbox.toml` och starta om Kodbox (i delad drift räcker
 `kodbox-backend`):

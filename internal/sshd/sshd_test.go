@@ -30,6 +30,7 @@ import (
 	"kodbox/internal/line"
 	"kodbox/internal/mail"
 	"kodbox/internal/ormtornet"
+	"kodbox/internal/party"
 	"kodbox/internal/relay"
 	"kodbox/internal/repo"
 	"kodbox/internal/store"
@@ -158,6 +159,7 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 				t.Fatal(err)
 			}
 			srv.Tower.RetryWait = 50 * time.Millisecond
+			srv.PartyPace = party.Pace{Window: 400 * time.Millisecond, Grace: 50 * time.Millisecond}
 		}
 		if w := cfg.Weather; w.Enabled {
 			srv.Weather = weather.New(w.API, w.Place, w.Latitude, w.Longitude, log)
