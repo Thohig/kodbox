@@ -31,6 +31,7 @@ chat_messages                 = 5     # så här många chattrader ...
 chat_window_seconds           = 10    # ... per så här många sekunder
 chat_max_length               = 500   # tecken per chattrad
 idle_timeout_minutes          = 120   # overksam session kopplas ner
+away_minutes                  = 10    # stilla så här länge visas man som borta
 projects_per_account          = 10    # projekt ett konto får äga
 project_members               = 20    # medlemmar i ett projekt
 project_max_mb                = 100   # största push som tas emot, i MB

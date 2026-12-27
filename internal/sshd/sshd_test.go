@@ -110,6 +110,7 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 		docs := edit.NewRooms(cfg.DraftsDir())
 		t.Cleanup(docs.Close)
 		b.hub = hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
+		b.hub.WatchIdle(cfg.Limits.AwayAfter())
 		b.core = core.New(db, core.Options{
 			Notifier:           b.hub,
 			ChatRate:           limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),

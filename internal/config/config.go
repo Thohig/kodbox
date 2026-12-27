@@ -55,6 +55,7 @@ type Limits struct {
 	ChatWindowSeconds         int `toml:"chat_window_seconds"`
 	ChatMaxLength             int `toml:"chat_max_length"`
 	IdleTimeoutMinutes        int `toml:"idle_timeout_minutes"`
+	AwayMinutes               int `toml:"away_minutes"`
 	ProjectsPerAccount        int `toml:"projects_per_account"`
 	ProjectMembers            int `toml:"project_members"`
 	ProjectMaxMB              int `toml:"project_max_mb"`
@@ -82,6 +83,7 @@ func Default() Config {
 			ChatWindowSeconds:         10,
 			ChatMaxLength:             500,
 			IdleTimeoutMinutes:        120,
+			AwayMinutes:               10,
 			ProjectsPerAccount:        10,
 			ProjectMembers:            20,
 			ProjectMaxMB:              100,
@@ -121,6 +123,7 @@ func (c Config) validate() error {
 		"chat_window_seconds":           l.ChatWindowSeconds,
 		"chat_max_length":               l.ChatMaxLength,
 		"idle_timeout_minutes":          l.IdleTimeoutMinutes,
+		"away_minutes":                  l.AwayMinutes,
 		"projects_per_account":          l.ProjectsPerAccount,
 		"project_members":               l.ProjectMembers,
 		"project_max_mb":                l.ProjectMaxMB,
@@ -250,6 +253,9 @@ func (l Limits) GuestTimeout() time.Duration {
 }
 func (l Limits) ChatWindow() time.Duration {
 	return time.Duration(l.ChatWindowSeconds) * time.Second
+}
+func (l Limits) AwayAfter() time.Duration {
+	return time.Duration(l.AwayMinutes) * time.Minute
 }
 func (l Limits) IdleTimeout() time.Duration {
 	return time.Duration(l.IdleTimeoutMinutes) * time.Minute

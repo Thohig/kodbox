@@ -13,6 +13,7 @@ import (
 
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
+	"kodbox/internal/sanitize"
 )
 
 const (
@@ -522,6 +523,18 @@ func (c *chat) send() (screen, tea.Cmd) {
 		c.input.Reset()
 		return c.toggleTyping()
 	}
+	if command, reason, _ := strings.Cut(text, " "); command == "/borta" {
+		c.input.Reset()
+		c.shareDraft("")
+		if r := []rune(sanitize.Line(reason)); len(r) > awayReasonMax {
+			reason = string(r[:awayReasonMax])
+		} else {
+			reason = string(r)
+		}
+		c.env.deps.Hub.SetAway(c.env.client, reason)
+		c.message, c.good = "Borta. En tangent tar dig tillbaka.", true
+		return c, nil
+	}
 	if _, err := c.env.deps.Core.Post(c.env.account.ID, c.channel().ID, text); err != nil {
 		// Texten står kvar så att man kan försöka igen.
 		var cmd tea.Cmd
@@ -729,6 +742,22 @@ func (c *chat) view() string {
 	return c.tabs() + "\n" + c.onlineLine() + "\n" + strings.Join(window, "\n") + "\n" + status + "\n" + input
 }
 
+// awayReasonMax är längsta orsaken man kan ge med /borta.
+const awayReasonMax = 30
+
+// welcomeBack hälsar den som varit borta välkommen tillbaka.
+func (c *chat) welcomeBack(missed int) {
+	c.good = true
+	switch missed {
+	case 0:
+		c.message = "Välkommen tillbaka."
+	case 1:
+		c.message = "Välkommen tillbaka. 1 ny rad medan du var borta."
+	default:
+		c.message = fmt.Sprintf("Välkommen tillbaka. %d nya rader medan du var borta.", missed)
+	}
+}
+
 // onlineLine är raden med vilka som är inne på Kodbox just nu, den som
 // varit inne längst först. De som inte ryms räknas i slutet.
 func (c *chat) onlineLine() string {
@@ -741,6 +770,9 @@ func (c *chat) onlineLine() string {
 		if i > 0 {
 			sep = ", "
 		}
+		if p.Away {
+			name += " (borta)"
+		}
 		rest := fmt.Sprintf(" +%d", len(c.online)-i)
 		// Namnet ska rymmas, och efter det också räknaren om fler återstår.
 		need := used + len([]rune(sep+name))
@@ -751,7 +783,10 @@ func (c *chat) onlineLine() string {
 			return line + styleDim.Render(rest)
 		}
 		style := styleBold
-		if p.AccountID == c.env.account.ID {
+		switch {
+		case p.Away:
+			style = styleDim
+		case p.AccountID == c.env.account.ID:
 			style = styleAccent
 		}
 		line += styleDim.Render(sep) + style.Render(name)

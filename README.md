@@ -86,6 +86,7 @@ Du kan också skapa en kod direkt på servern:
 | Tab | Chatten | Byt kanal |
 | PgUp/PgDn, ↑↓ | Chatten | Bläddra i historiken |
 | Ctrl+T eller `/skriv` | Chatten | Dölj eller visa ditt skrivande för andra |
+| `/borta` eller `/borta lunch` | Chatten | Visa dig som borta, med eller utan orsak, tills nästa tangent |
 | `/radera` | Chatten | Välj en rad att ta bort (bara sysop) |
 | Esc | Överallt | Tillbaka |
 | Ctrl+C | Överallt | Lägg på |
@@ -95,6 +96,13 @@ du skriver, på en rad under historiken: `Bo skriver: har du provat att byg▌`.
 När du trycker Enter blir det en vanlig rad. Utkast sparas aldrig, så det du
 suddar finns ingenstans efteråt, men det har hunnit synas. Vill du inte det
 trycker du Ctrl+T eller skriver `/skriv`. Valet sparas på kontot.
+
+**Vilka som är inne och vad som är nytt.** Överst i chatten står vilka som
+är inne just nu. Utanför chatten visar sidhuvudet hur många chattrader från
+andra du inte har läst. Den som inte har tryckt på en tangent på tio minuter
+(`away_minutes` i konfigen) visas som borta, och den som är inne från flera
+enheter först när alla är stilla. `/borta` gör det direkt. Första tangenten
+tar en tillbaka, och chatten säger då hur många rader som kom under tiden.
 
 Sysop kan skapa inbjudningskoder och kanaler, stänga av och öppna konton och
 läsa loggen över vad sysopar har gjort. Att stänga av ett konto bryter dess

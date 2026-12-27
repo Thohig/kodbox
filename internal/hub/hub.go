@@ -85,6 +85,13 @@ type Client struct {
 	done   chan struct{}
 	once   sync.Once
 	reason string
+
+	// Det här skyddas av hubbens lås.
+	active     time.Time // senaste tangenttryckningen
+	idle       bool      // har varit stilla så länge att sessionen räknas som borta
+	away       bool      // har själv sagt sig vara borta
+	awaySince  time.Time
+	awayReason string
 }
 
 // Done stängs när sessionen ska brytas. Reason säger varför.
@@ -106,6 +113,8 @@ type Hub struct {
 	lastID        int64
 	maxTotal      int
 	maxPerAccount int
+	awayAfter     time.Duration // 0 = ingen blir borta av sig själv
+	watch         sync.Once
 }
 
 func New(maxTotal, maxPerAccount int) *Hub {
@@ -136,6 +145,7 @@ func (h *Hub) Join(a core.Account, fingerprint string) (*Client, error) {
 		Name:        a.Name,
 		Fingerprint: fingerprint,
 		Since:       time.Now(),
+		active:      time.Now(),
 		Events:      make(chan any, queueSize),
 		done:        make(chan struct{}),
 	}
@@ -160,6 +170,74 @@ type Presence struct {
 	Name      string
 	Sessions  int
 	Since     time.Time // den äldsta sessionen
+
+	// Away gäller när kontots alla sessioner är borta: stilla länge nog,
+	// eller borta för att användaren har sagt det.
+	Away      bool
+	AwaySince time.Time
+	Reason    string // den orsak användaren gav, om någon
+}
+
+// WatchIdle gör att en session som inte har fått en tangenttryckning på
+// så här länge räknas som borta, tills nästa tangent.
+func (h *Hub) WatchIdle(after time.Duration) {
+	h.mu.Lock()
+	h.awayAfter = after
+	h.mu.Unlock()
+	h.watch.Do(func() { go h.sweep() })
+}
+
+func (h *Hub) sweep() {
+	for {
+		h.mu.Lock()
+		after := h.awayAfter
+		if after > 0 {
+			changed, now := false, time.Now()
+			for c := range h.clients {
+				if !c.idle && now.Sub(c.active) >= after {
+					c.idle, changed = true, true
+				}
+			}
+			if changed {
+				h.broadcastLocked(PresenceChanged{})
+			}
+		}
+		h.mu.Unlock()
+		time.Sleep(min(max(after/4, 10*time.Millisecond), 5*time.Second))
+	}
+}
+
+// Touch antecknar att sessionen har fått en tangenttryckning. Svaret
+// säger om sessionen var borta, och alltså just kom tillbaka.
+func (h *Hub) Touch(c *Client) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.active = time.Now()
+	if !c.idle && !c.away {
+		return false
+	}
+	c.idle, c.away, c.awayReason = false, false, ""
+	if _, ok := h.clients[c]; ok {
+		h.broadcastLocked(PresenceChanged{})
+	}
+	return true
+}
+
+// SetAway markerar sessionen som borta tills nästa tangenttryckning.
+func (h *Hub) SetAway(c *Client, reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.away, c.awaySince, c.awayReason = true, time.Now(), reason
+	if _, ok := h.clients[c]; ok {
+		h.broadcastLocked(PresenceChanged{})
+	}
+}
+
+// IsAway säger om sessionen är borta just nu.
+func (h *Hub) IsAway(c *Client) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return c.idle || c.away
 }
 
 // Online listar vilka som är inne just nu, den som varit inne längst först.
@@ -169,10 +247,27 @@ func (h *Hub) Online() []Presence {
 	for c := range h.clients {
 		p := byAccount[c.AccountID]
 		if p == nil {
-			p = &Presence{AccountID: c.AccountID, Name: c.Name, Since: c.Since}
+			p = &Presence{AccountID: c.AccountID, Name: c.Name, Since: c.Since, Away: true}
 			byAccount[c.AccountID] = p
 		}
 		p.Sessions++
+		// Kontot är borta bara om alla dess sessioner är det, och då
+		// sedan den sista av dem blev stilla.
+		switch {
+		case c.away:
+			if c.awaySince.After(p.AwaySince) {
+				p.AwaySince = c.awaySince
+			}
+			if p.Reason == "" {
+				p.Reason = c.awayReason
+			}
+		case c.idle:
+			if c.active.After(p.AwaySince) {
+				p.AwaySince = c.active
+			}
+		default:
+			p.Away = false
+		}
 		if c.Since.Before(p.Since) {
 			p.Since = c.Since
 		}
@@ -181,6 +276,9 @@ func (h *Hub) Online() []Presence {
 
 	list := make([]Presence, 0, len(byAccount))
 	for _, p := range byAccount {
+		if !p.Away {
+			p.AwaySince, p.Reason = time.Time{}, ""
+		}
 		list = append(list, *p)
 	}
 	sort.Slice(list, func(i, j int) bool {

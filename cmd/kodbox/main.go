@@ -199,6 +199,7 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 	}
 	docs := edit.NewRooms(cfg.DraftsDir())
 	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
+	h.WatchIdle(l.AwayAfter())
 	app := core.New(db, core.Options{
 		Notifier:           h,
 		ChatRate:           limits.NewRate(l.ChatMessages, l.ChatWindow()),

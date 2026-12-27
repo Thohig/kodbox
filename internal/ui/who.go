@@ -54,6 +54,13 @@ func (w *who) view() string {
 		if p.Sessions > 1 {
 			line += styleDim.Render(fmt.Sprintf(", %d enheter", p.Sessions))
 		}
+		if p.Away {
+			away := "  borta sedan " + clock(p.AwaySince)
+			if p.Reason != "" {
+				away += ": " + p.Reason
+			}
+			line = "  " + styleDim.Render(p.Name) + styleDim.Render("  sedan "+clock(p.Since)+away)
+		}
 		b.WriteString(line + "\n")
 	}
 	return b.String()

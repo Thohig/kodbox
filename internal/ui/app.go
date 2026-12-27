@@ -108,6 +108,7 @@ type env struct {
 	client        *hub.Client
 	width, height int
 	unread        int // chattrader från andra som sessionen inte har läst
+	missed        int // chattrader som kom medan sessionen var borta
 }
 
 // countUnread räknar om olästa chattrader från databasen.
@@ -268,6 +269,9 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// kostar en fråga per inloggad.
 		if msg.AccountID != a.env.account.ID {
 			a.env.unread++
+			if a.env.deps.Hub.IsAway(a.env.client) {
+				a.env.missed++
+			}
 		}
 	case hub.Deleted, hub.ChannelsChanged, hub.AccountChanged:
 		if a.env.client != nil {
@@ -276,6 +280,18 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return a, hangUp(goodbye(a.env))
+		}
+		// Varje tangent visar att man är här. Den som var borta får
+		// veta vad som hänt under tiden.
+		if e := a.env; e.client != nil {
+			back, missed := e.deps.Hub.Touch(e.client), e.missed
+			e.missed = 0
+			var cmd tea.Cmd
+			a.screen, cmd = a.screen.update(msg)
+			if s, ok := a.screen.(interface{ welcomeBack(missed int) }); ok && back {
+				s.welcomeBack(missed)
+			}
+			return a, cmd
 		}
 	}
 	var cmd tea.Cmd
