@@ -28,6 +28,11 @@ const (
 	editorFind                 // skriver det som ska sökas
 	editorReplace              // skriver det som ska stå i stället
 	editorGoto                 // skriver ett radnummer
+	editorComplete             // väljer bland ord att fylla i
+	editorPick                 // väljer en plats i en lista
+	editorDiff                 // läser ändringarna innan de sparas
+	editorOutput               // läser hela utskriften från en provkörning
+	editorHelp                 // läser om tangenterna
 )
 
 // tabWidth är hur brett en tabb ritas. Varje tabb är lika bred, oavsett
@@ -49,6 +54,12 @@ type editor struct {
 	message   string
 	good      bool
 	closed    bool // skärmen har lämnat dokumentet
+	check     checker
+	comp      completion
+	pick      *picker
+	pager     pager
+	run       *draftRun // provkörningen som visas under koden
+	trail     []place   // platser att gå tillbaka till
 }
 
 // editable säger om texten går att redigera här: bara vanlig text. En
@@ -107,6 +118,7 @@ func openEditor(e *env, projectID int64, branch, name string) screen {
 	ed := &editor{env: e, p: p, room: room, id: e.client.ID}
 	client, h := e.client, e.deps.Hub
 	room.Join(ed.id, e.account.ID, e.account.Name, func() { h.Nudge(client, hub.DocChanged{}) })
+	ed.checkNow()
 	if restored {
 		ed.message, ed.good = "Här finns osparade ändringar från förra gången.", true
 	}
@@ -132,6 +144,7 @@ func (ed *editor) position() Position {
 func (ed *editor) close() {
 	if !ed.closed {
 		ed.closed = true
+		ed.run.stop()
 		ed.env.deps.Docs.Leave(ed.room, ed.id)
 	}
 }
@@ -143,14 +156,23 @@ func (ed *editor) title() string {
 func (ed *editor) hints() string {
 	switch ed.mode {
 	case editorMessage:
-		return hintLine(hint("Enter", "spara"), hint("Esc", "avbryt"))
+		if ed.env.narrow() {
+			return hintLine(hint("Enter", "spara"), hint("^D", "visa"), hint("Esc", "avbryt"))
+		}
+		return hintLine(hint("Enter", "spara"), hint("Ctrl+D", "visa ändringarna"), hint("Esc", "avbryt"))
+	case editorPick:
+		return ed.pick.hints()
+	case editorDiff, editorOutput, editorHelp:
+		return hintLine(hint("↑↓", "bläddra"), hint("Esc", "tillbaka"))
+	case editorComplete:
+		return hintLine(hint("Tab/↑↓", "välj"), hint("Enter", "fyll i"), hint("Esc", "avbryt"))
 	case editorOverwrite:
 		return hintLine(hint("S", "spara ändå"), hint("Esc", "avbryt"))
 	case editorFind:
 		if ed.env.narrow() {
 			return hintLine(hint("↑↓", "bläddra"), hint("Tab", "ersätt"), hint("Esc", "klar"))
 		}
-		return hintLine(hint("Enter/↓", "nästa"), hint("↑", "förra"), hint("Tab", "ersätt"), hint("Esc", "klar"))
+		return hintLine(hint("Enter/↓", "nästa"), hint("↑", "förra"), hint("Tab", "ersätt"), hint("Ctrl+A", "i alla filer"), hint("Esc", "klar"))
 	case editorReplace:
 		if ed.env.narrow() {
 			return hintLine(hint("Enter", "byt"), hint("^A", "alla"), hint("↓", "nästa"), hint("Esc", "ut"))
@@ -161,11 +183,32 @@ func (ed *editor) hints() string {
 	case editorDiscard:
 		return hintLine(hint("J", "ja, släng"), hint("N", "nej"))
 	}
-	if ed.env.narrow() {
-		return hintLine(hint("^S", "spara"), hint("^Z", "ångra"), hint("^F", "sök"), hint("Esc", "ut"))
+	leave := "lämna"
+	if ed.run != nil {
+		leave = "stäng"
 	}
-	return hintLine(hint("^S", "spara"), hint("^Z", "ångra"), hint("^F", "sök"), hint("^G", "rad"),
-		hint("^U", "kommentera"), hint("^R", "släng"), hint("Esc", "lämna"))
+	if ed.env.narrow() {
+		if ed.run != nil {
+			return hintLine(hint("^O", "utskrift"), hint("^N", "fel"), hint("Esc", leave))
+		}
+		return hintLine(hint("^S", "spara"), hint("^F", "sök"), hint("^Q", "hjälp"), hint("Esc", "ut"))
+	}
+	hints := []string{hint("^S", "spara"), hint("^Z", "ångra"), hint("^F", "sök")}
+	if ed.run != nil {
+		hints = append(hints, hint("^O", "utskrift"), hint("^N", "nästa fel"))
+	} else {
+		if ed.env.deps.Boxes != nil {
+			hints = append(hints, hint("^P", "provkör"))
+		} else {
+			hints = append(hints, hint("^T", "hitta"))
+		}
+		if edit.IsGo(ed.room.Key.Path) {
+			hints = append(hints, hint("^L", "formatera"))
+		} else {
+			hints = append(hints, hint("^G", "rad"))
+		}
+	}
+	return hintLine(append(hints, hint("^Q", "hjälp"), hint("Esc", leave))...)
 }
 
 func (ed *editor) back() tea.Cmd {
@@ -177,9 +220,9 @@ func (ed *editor) back() tea.Cmd {
 	})
 }
 
-func (ed *editor) rows() int { return max(ed.env.bodyHeight()-2, 1) }
+func (ed *editor) rows() int { return max(ed.env.bodyHeight()-2-ed.panelRows(), 1) }
 
-func (ed *editor) update(msg tea.Msg) (screen, tea.Cmd) {
+func (ed *editor) handle(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hub.DocChanged:
 		ed.room.Seen(ed.id)
@@ -198,12 +241,33 @@ func (ed *editor) update(msg tea.Msg) (screen, tea.Cmd) {
 		case editorTyping:
 			ed.message = ""
 			ed.insert(msg.Content)
+		case editorComplete:
+			ed.mode = editorTyping
+			ed.insert(msg.Content)
+		case editorPick:
+			return ed, ed.updatePick(msg)
 		case editorMessage, editorFind, editorReplace, editorGoto:
 			return ed, ed.typeInput(msg)
 		}
 		return ed, nil
+	case draftDone:
+		ed.finishRun(msg)
+		return ed, nil
 	case tea.KeyPressMsg:
 		switch ed.mode {
+		case editorComplete:
+			return ed, ed.updateComplete(msg)
+		case editorPick:
+			return ed, ed.updatePick(msg)
+		case editorDiff, editorOutput, editorHelp:
+			if key := msg.String(); key != "esc" && key != "q" {
+				ed.pager.update(msg, ed.env.bodyHeight()-1)
+			} else if ed.mode == editorDiff {
+				ed.mode = editorMessage // tillbaka till att spara
+			} else {
+				ed.mode = editorTyping
+			}
+			return ed, nil
 		case editorMessage:
 			return ed, ed.updateMessage(msg)
 		case editorFind:
@@ -285,7 +349,27 @@ func (ed *editor) key(msg tea.KeyPressMsg) tea.Cmd {
 	doc := ed.room
 	switch msg.String() {
 	case "esc":
+		if ed.run != nil {
+			ed.closeRun()
+			return nil
+		}
 		return ed.back()
+	case "ctrl+p":
+		return ed.startRun()
+	case "ctrl+o":
+		ed.showOutput()
+	case "ctrl+t":
+		ed.listSymbols()
+	case "ctrl+d":
+		return ed.findDefinition()
+	case "ctrl+b":
+		return ed.goBack()
+	case "ctrl+q", "f1":
+		ed.showHelp()
+	case "ctrl+space", "ctrl+@":
+		if !ed.complete(1) {
+			ed.message, ed.good = "Det finns inget ord att föreslå.", true
+		}
 	case "ctrl+s":
 		if !doc.Dirty() {
 			ed.message, ed.good = "Allt är redan sparat.", true
@@ -330,6 +414,10 @@ func (ed *editor) key(msg tea.KeyPressMsg) tea.Cmd {
 		ed.input = newInput("Gå till rad: ", 20)
 	case "ctrl+u", "ctrl+_", "ctrl+/":
 		ed.toggleComment()
+	case "ctrl+l":
+		ed.format()
+	case "ctrl+n", "f8":
+		return ed.nextProblem()
 	case "alt+up":
 		doc.MoveLine(ed.id, -1)
 	case "alt+down":
@@ -338,6 +426,9 @@ func (ed *editor) key(msg tea.KeyPressMsg) tea.Cmd {
 		unit := ed.unit()
 		ed.write(func(before string) (int, string) { return 0, edit.NewLine(before, unit, doc.Key.Path) })
 	case "tab":
+		if ed.complete(2) {
+			return nil
+		}
 		unit := ed.unit()
 		ed.write(func(before string) (int, string) { return 0, edit.TabText(before, unit) })
 	case "shift+tab":
@@ -399,6 +490,9 @@ func (ed *editor) updateMessage(msg tea.KeyPressMsg) tea.Cmd {
 		ed.mode = editorTyping
 		ed.save(false)
 		return nil
+	case "ctrl+d":
+		ed.showDiff()
+		return nil
 	}
 	var cmd tea.Cmd
 	ed.input, cmd = ed.input.Update(msg)
@@ -453,6 +547,9 @@ func (ed *editor) save(force bool) {
 	e.deps.Docs.MarkSaved(ed.room, version, blob)
 	e.deps.Core.RecordEdit(account.ID, ed.p.ID, key.Branch, subject)
 	ed.message, ed.good = "Sparat som commit "+commit[:7]+".", true
+	if line := ed.brokenLine(text); line > 0 {
+		ed.message = "Sparat, med syntaxfel på rad " + itoa(line) + "."
+	}
 }
 
 // commitEmail är adressen som står i commits från editorn. Den går inte
@@ -552,6 +649,19 @@ func overlay(line string, cells []cursorCell) string {
 }
 
 func (ed *editor) view() string {
+	switch ed.mode {
+	case editorPick:
+		return ed.pick.view(ed.env)
+	case editorDiff, editorOutput, editorHelp:
+		rows := ed.env.bodyHeight() - 1
+		head := styleBold.Render("Tangenter i editorn")
+		if ed.mode == editorDiff {
+			head = styleBold.Render("Ändringar mot arkivet")
+		} else if ed.mode == editorOutput && ed.run != nil {
+			head = ed.runHeader()
+		}
+		return head + "\n" + clip(ed.pager.view(ed.env.width, rows), ed.env.width, rows)
+	}
 	e, rows := ed.env, ed.rows()
 	head := ed.room.View(ed.id, 0, 0)
 	own := edit.Pos{}
@@ -611,6 +721,8 @@ func (ed *editor) view() string {
 	// Parentesen som hör ihop med den vid markören, om den syns.
 	pair, paired := edit.MatchBracket(v.Lines, edit.Pos{Line: own.Line - v.From, Col: own.Col})
 
+	problems := ed.problems()
+
 	for i, raw := range v.Lines {
 		n := v.From + i
 		line := strings.ReplaceAll(raw, "\t", strings.Repeat(" ", tabWidth))
@@ -619,6 +731,14 @@ func (ed *editor) view() string {
 		}
 		line = ed.showMatches(line, raw)
 		var cells []cursorCell
+		bad := false
+		for _, problem := range problems {
+			if problem.Pos.Line == n {
+				bad = true
+				cells = append(cells, cursorCell{col: visualCol(raw, problem.Pos.Col), style: problemStyle})
+			}
+		}
+		marks := len(cells)
 		for _, c := range v.Cursors {
 			if c.Pos.Line != n {
 				continue
@@ -629,6 +749,8 @@ func (ed *editor) view() string {
 			}
 			cells = append(cells, cursorCell{col: visualCol(raw, c.Pos.Col), style: style})
 		}
+		// Markörerna ska synas även där det är fel.
+		cells = append(cells[marks:len(cells):len(cells)], cells[:marks]...)
 		if paired && pair.Line == i {
 			cells = append(cells, cursorCell{col: visualCol(raw, pair.Col), style: bracketStyle})
 		}
@@ -643,16 +765,23 @@ func (ed *editor) view() string {
 			line = overlay(line, dedupe(cells))
 		}
 		number := itoa(n + 1)
-		b.WriteString(styleDim.Render(strings.Repeat(" ", gutter-1-len(number))+number+" ") + ansi.Cut(line, ed.left, ed.left+width) + "\n")
+		numberStyle := styleDim
+		if bad {
+			numberStyle = styleError
+		}
+		b.WriteString(numberStyle.Render(strings.Repeat(" ", gutter-1-len(number))+number+" ") + ansi.Cut(line, ed.left, ed.left+width) + "\n")
 	}
 	for i := len(v.Lines); i < rows; i++ {
 		b.WriteString(styleDim.Render("~") + "\n")
 	}
+	b.WriteString(ed.panel())
 
 	switch ed.mode {
 	case editorMessage:
 		ed.input.SetWidth(max(e.width-lipgloss.Width(ed.input.Prompt)-2, 5))
 		b.WriteString(ed.input.View())
+	case editorComplete:
+		b.WriteString(ed.completeLine())
 	case editorFind, editorReplace:
 		b.WriteString(ed.prompt(ed.findStatus()))
 	case editorGoto:
@@ -668,6 +797,8 @@ func (ed *editor) view() string {
 				style = styleGood
 			}
 			b.WriteString(style.Render(ansi.Truncate(ed.message, e.width, "…")))
+		} else if len(problems) > 0 {
+			b.WriteString(ed.problemLine(problems, own.Line))
 		}
 	}
 	return b.String()

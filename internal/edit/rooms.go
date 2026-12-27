@@ -287,6 +287,31 @@ func (rs *Rooms) Drafts(project int64) []Key {
 	return keys
 }
 
+// Unsaved ger innehållet i alla filer på grenen som har osparade
+// ändringar, så som de skulle sparas.
+func (rs *Rooms) Unsaved(project int64, branch string) map[string]string {
+	texts := map[string]string{}
+	for _, key := range rs.Drafts(project) {
+		if key.Branch != branch {
+			continue
+		}
+		rs.mu.Lock()
+		if room := rs.rooms[key]; room != nil {
+			texts[key.Path], _ = room.Content()
+		} else if d, ok := rs.readDraft(key); ok {
+			texts[key.Path] = d.Text
+			if d.CRLF {
+				texts[key.Path] = strings.ReplaceAll(d.Text, "\n", "\r\n")
+			}
+		}
+		rs.mu.Unlock()
+		if text := texts[key.Path]; text != "" && !strings.HasSuffix(text, "\n") {
+			texts[key.Path] = text + "\n"
+		}
+	}
+	return texts
+}
+
 // DropProject slänger alla utkast i ett projekt som tas bort. Dokument
 // som är öppna markeras som borta.
 func (rs *Rooms) DropProject(project int64) {

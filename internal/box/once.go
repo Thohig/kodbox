@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -35,6 +36,29 @@ func onceName(projectID int64) string { return fmt.Sprintf("kodbox-once-p%d", pr
 // Namnet gör att ett projekt bara kan ha en körning i taget, och
 // körningen räknas mot serverns tak för containrar.
 func (r *Runner) Once(ctx context.Context, projectID int64, command string, source func(io.Writer) error) (Result, error) {
+	return r.once(ctx, onceName(projectID), command, source)
+}
+
+// ErrBusy betyder att kontot redan provkör ett utkast i projektet.
+var ErrBusy = errors.New("du provkör redan i det här projektet. Vänta tills det är klart")
+
+// Draft är som Once men för en enskild medlem som provkör det som inte
+// är sparat. Den krockar inte med projektets egen körning. Containern
+// hör till kontot, så den stoppas om kontot stängs av. Avbryts ctx tas
+// containern bort direkt.
+func (r *Runner) Draft(ctx context.Context, projectID, accountID int64, command string, source func(io.Writer) error) (Result, error) {
+	n := onceName(projectID) + "-a" + strconv.FormatInt(accountID, 10)
+	names, err := r.names(ctx)
+	if err != nil {
+		return Result{}, ErrStart
+	}
+	if slices.Contains(names, n) {
+		return Result{}, ErrBusy
+	}
+	return r.once(ctx, n, command, source)
+}
+
+func (r *Runner) once(ctx context.Context, n, command string, source func(io.Writer) error) (Result, error) {
 	names, err := r.names(ctx)
 	if err != nil {
 		return Result{}, ErrStart
@@ -42,7 +66,7 @@ func (r *Runner) Once(ctx context.Context, projectID int64, command string, sour
 	if len(names) >= r.cfg.Total {
 		return Result{}, ErrFull
 	}
-	c, n := r.cfg, onceName(projectID)
+	c := r.cfg
 	memory := strconv.Itoa(c.MemoryMB) + "m"
 	args := r.args("run", "--rm", "--interactive", "--pull", "never",
 		"--name", n, "--label", "kodbox=1", "--hostname", "kodbox",
@@ -72,12 +96,18 @@ func (r *Runner) Once(ctx context.Context, projectID int64, command string, sour
 	out := &tail{max: onceOutput}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = reader, out, out
 
+	// Avbryts körningen ska den ta slut direkt, även om något som den
+	// startade fortfarande håller i utskriften.
+	cmd.WaitDelay = time.Second
+
 	started := time.Now()
 	err = cmd.Run()
 	res := Result{Duration: time.Since(started), Output: out.String()}
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
+	case ctx.Err() != nil: // containern tas bort nedanför
+		res.ExitCode = -1
 	case errors.As(err, &exit):
 		res.ExitCode = exit.ExitCode()
 	default:

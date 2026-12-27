@@ -108,6 +108,17 @@ func (c *Core) CanStartRun(actorID, projectID int64) error {
 	return err
 }
 
+// DraftRun kontrollerar att aktören får provköra det som inte är sparat
+// i editorn, och ger projektet med kommandot. Samma regler som för
+// kör-knappen, men inget antecknas och inget hamnar i kanalen.
+func (c *Core) DraftRun(actorID, projectID int64) (Project, error) {
+	_, p, err := c.runner(c.db, actorID, projectID)
+	if err == nil && p.RunCommand == "" {
+		err = ErrNoRunCommand
+	}
+	return p, err
+}
+
 // StartRun antecknar att aktören startar en körning av projektets
 // kör-kommando på en commit. Bara en körning i taget per projekt; en
 // som inte blivit klar inom patience räknas som förlorad.

@@ -106,6 +106,12 @@ func (ed *editor) updateFind(msg tea.KeyPressMsg) tea.Cmd {
 	case "up", "shift+f3":
 		ed.seek(ed.cursor(), -1, false)
 		return nil
+	case "ctrl+a":
+		if typed == "" {
+			typed = ed.find.query
+		}
+		ed.searchProject(typed)
+		return nil
 	case "tab":
 		if typed != "" && len(ed.matches()) > 0 {
 			ed.mode = editorReplace

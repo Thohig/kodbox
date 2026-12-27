@@ -226,13 +226,13 @@ func TestMenuBoxes(t *testing.T) {
 	b := startBBS(t, nil)
 	_, key := b.member("Bo")
 	tm := b.dial("x", key, 80, 24)
-	for _, want := range []string{"Servern", "OS ", "CPU ", "Minne", "Disk ", "ledigt", "Nytt i Kodbox", "Borta-markering"} {
+	for _, want := range []string{"Servern", "OS ", "CPU ", "Minne", "Disk ", "ledigt", "Nytt i Kodbox", "Provkör från editorn"} {
 		tm.expect(want)
 	}
 	tm.never("…") // inget i rutorna är kapat
 	tm.press("i")
 	tm.expect("Igång")
-	tm.expect("Ångra och sök i editorn")
+	tm.expect("Hitta i projektet")
 	tm.show("Info")
 	tm.press("\x1b")
 	tm.expect("Sedan sist")

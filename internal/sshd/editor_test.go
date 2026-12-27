@@ -423,3 +423,58 @@ func TestEditorIndentAndComment(t *testing.T) {
 		t.Fatalf("filen: %q, väntade %q, %v", file.Text, want, err)
 	}
 }
+
+func TestEditorGoCheck(t *testing.T) {
+	for _, size := range []struct{ cols, rows int }{{80, 24}, {38, 20}} {
+		t.Run(fmt.Sprintf("%dx%d", size.cols, size.rows), func(t *testing.T) {
+			b := startBBS(t, nil)
+			bo, boKey := b.member("Bo")
+			p, err := b.core.CreateProject(bo.ID, "go", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tm := b.dial("x", boKey, size.cols, size.rows)
+			tm.expect("[P] Projekt")
+			tm.press("p")
+			tm.expect("Enter öppna")
+			tm.press("\r")
+			tm.expect("[F] Filer")
+			tm.press("f")
+			tm.expect("Tryck N")
+			tm.press("n")
+			tm.expect("Ny fil:")
+			tm.typeLine("main.go")
+			tm.expect("go · main.go")
+
+			// Felet visas av sig självt, och försvinner när man skriver vidare.
+			tm.press("package main\r\rfunc main() {\rx  := (1\r}\r")
+			tm.expect("Rad 4: ")
+			tm.show("Syntaxfel")
+			tm.press("\x0c") // Ctrl+L går till felet i stället för att formatera
+			tm.expect("4:")
+			tm.press("\x07" + "4\r\x1b[F)")
+			tm.expect("(1)")
+			tm.expectGone("Rad 4: ")
+			tm.press("\x0e") // Ctrl+N
+			tm.expect("Inga syntaxfel.")
+			tm.press("\x0c")
+			tm.expect("Formaterat.")
+			tm.expect("x := (1)")
+			tm.press("\x1a")
+			tm.expect("x  := (1)")
+			tm.press("\x19\x0c")
+			tm.expect("Koden är redan formaterad.")
+
+			// Det går att spara trasig kod, men det syns.
+			tm.press("\x1b[1;5F}")
+			tm.expect("Rad 6: ")
+			tm.press("\x13")
+			tm.expect("Vad har ändrats?")
+			tm.press("\r")
+			tm.expect("Sparat, med syntaxfel på rad 6.")
+			if file, err := b.repos.File(p.ID, "main", "main.go"); err != nil || !strings.HasSuffix(file.Text, "}\n}\n") {
+				t.Fatalf("filen: %q, %v", file.Text, err)
+			}
+		})
+	}
+}

@@ -161,7 +161,9 @@ startar git själv med arkivets sökväg. Dessutom gäller:
 
 **Exempelprojekt.** `kodbox example <ägare>` skapar projektet `hello-world`
 med en första commit. Kontot du anger blir ägare och alla andra konton får
-läsrätt.
+läsrätt. `kodbox example <ägare> go-grunder` skapar i stället ett projekt
+som visar grunderna i Go, en lektion per fil, med tester och färdigt
+kör-kommando.
 
 ## Funktioner per medlem
 
@@ -190,7 +192,7 @@ gateway                     starta bara växeln som håller SSH-linjerna
 backend                     starta Kodbox bakom växeln
 sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
 invite                      skapa en inbjudningskod
-example <ägare>             skapa exempelprojektet hello-world
+example <ägare> [projekt]   skapa exempelprojektet hello-world eller go-grunder
 archive-example <konto>     lägg exempelfiler i filarkivet
 migrate                     kör databasmigreringar och visa version
 backup [mapp eller fil]     skriv en kopia av databasen, projektens kod och filarkivet
@@ -251,11 +253,21 @@ filen öppen ser samma text och varandras markörer.
 |---|---|
 | Ctrl+S | Spara som en commit |
 | Ctrl+Z, Ctrl+Y | Ångra, gör om |
-| Ctrl+F | Sök. Enter eller ↓ nästa, ↑ förra, Tab ersätt |
+| Ctrl+F | Sök. Enter eller ↓ nästa, ↑ förra, Tab ersätt, Ctrl+A i alla filer |
 | F3, Shift+F3 | Nästa och förra träffen, utan sökrutan |
 | Ctrl+G | Gå till rad: `12`, eller `12:5` för rad och kolumn |
-| Tab, Shift+Tab | Indrag in, dra ut raden ett steg |
+| Tab | Fyll i ordet man skriver, annars ett steg indrag |
+| Ctrl+mellanslag | Fyll i ordet |
+| Shift+Tab | Dra ut raden ett steg |
+| Ctrl+T | Funktionerna i filen |
+| Ctrl+D | Gå till definitionen av namnet vid markören |
+| Ctrl+B | Tillbaka dit man var |
+| Ctrl+P | Provkör med det osparade |
+| Ctrl+O | Hela utskriften från provkörningen |
 | Ctrl+U (även Ctrl+/) | Kommentera raden eller ta bort kommentaren, och gå till nästa |
+| Ctrl+L | Formatera Go som gofmt |
+| Ctrl+N (även F8) | Nästa syntaxfel i Go, eller nästa fel i utskriften |
+| Ctrl+Q (även F1) | Visa alla tangenter |
 | Alt+↑, Alt+↓ | Flytta raden |
 | Ctrl+K | Ta bort raden |
 | Ctrl+R | Släng allas osparade ändringar |
@@ -270,6 +282,32 @@ filen öppen ser samma text och varandras markörer.
 - **Indrag** följer filen: tabbar eller så många mellanslag som den
   redan har, annars det som är vanligt för filtypen. Enter efter `{`,
   `(` eller `[`, och efter `:` i Python och YAML, går in ett steg.
+- **Kodkontroll för Go.** När ingen har skrivit på en knapp sekund
+  kontrolleras syntaxen. Raden med fel får rött nummer och felet står
+  längst ner, med Gos egna ord. Bara syntaxen kontrolleras: fel typer,
+  oanvända variabler och namn som inte finns syns först när man kör
+  koden. Kontrollen körs i Kodbox och kör inget av koden.
+- **Provkör utkastet.** Ctrl+P kör projektets kommando på grenens senaste
+  commit, med allt osparat på grenen ovanpå, även det andra håller på
+  med. Rubriken säger hur många osparade filer som kom med. Resultatet
+  visas under koden, bara för den som körde. Inget sparas och inget
+  hamnar i kanalen. Samma behörighet och gränser som för Provkör gäller,
+  med en körning i taget per medlem och projekt. Esc avbryter.
+- **Hopp från fel.** Platser som `main.go:12` i utskriften blir mål för
+  Ctrl+N, även i andra filer.
+- **Fylla i ord** bygger på ord i filen, i andra filer av samma slag och
+  i språket (Go och Python). Finns det flera väljer man med Tab och
+  Enter, och Esc stänger förslagen.
+- **Definitioner** hittas på namnet, inte på full förståelse av koden.
+  Finns namnet på flera ställen får man välja.
+- **Sök i alla filer** letar även i det osparade. Den som bara har
+  läsrätt söker med S under Filer, och ser då inte de andras utkast.
+  Binära filer och filer över 512 kB hoppas över, och högst 8 MB per
+  projekt söks igenom.
+- **Ändringarna innan man sparar** visas med Ctrl+D i spara-rutan.
+- **Formatering** görs bara när man trycker Ctrl+L, inte av sig själv
+  när man sparar, och ångras med ett tryck. Filer över 300 kB varken
+  kontrolleras eller formateras.
 - **Parentesen som hör ihop** med den vid markören stryks under, om den
   syns på skärmen.
 

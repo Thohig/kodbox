@@ -280,3 +280,17 @@ func TestHundredClientsAllGetTheMessages(t *testing.T) {
 		tm.expect("Bo: rad 40.")
 	}
 }
+
+// pause låter skärmen hinna ritas om mellan två tangenter.
+func (tm *term) pause() { time.Sleep(60 * time.Millisecond) }
+
+// waitFor väntar tills något har hänt på servern.
+func (tm *term) waitFor(done func() bool) {
+	tm.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if done() {
+			return
+		}
+	}
+	tm.t.Fatalf("det hände aldrig. Skärmen:\n%s", tm.text())
+}

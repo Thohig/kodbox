@@ -56,6 +56,10 @@ type Doc struct {
 
 	cacheVersion int64
 	cache        []string
+
+	checked        bool // problems är syntaxfelen i checkedVersion
+	checkedVersion int64
+	problems       []Problem
 }
 
 // NewDoc ger ett dokument med texten. Radbrytningar ska vara \n.

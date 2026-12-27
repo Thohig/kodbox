@@ -41,7 +41,10 @@ var (
 	ErrTooLarge = errors.New("filen är för stor för att visas")
 )
 
-type Store struct{ dir string }
+type Store struct {
+	dir   string
+	texts textCache
+}
 
 // New ger lagringen i mappen dir, som skapas vid behov.
 func New(dir string) (*Store, error) {
@@ -77,7 +80,10 @@ func (s *Store) Create(projectID int64) error {
 }
 
 // Delete tar bort arkivet. Att det redan är borta är inget fel.
-func (s *Store) Delete(projectID int64) error { return os.RemoveAll(s.Path(projectID)) }
+func (s *Store) Delete(projectID int64) error {
+	s.texts.drop(projectID)
+	return os.RemoveAll(s.Path(projectID))
+}
 
 // Size är arkivets storlek på disk i byte.
 func (s *Store) Size(projectID int64) (int64, error) {

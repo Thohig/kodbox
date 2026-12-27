@@ -37,7 +37,8 @@ type files struct {
 	input    textinput.Model
 
 	// När en fil är öppen:
-	file  string // sökvägen, tom när en mapp visas
+	pick  *picker // söker i alla filer
+	file  string  // sökvägen, tom när en mapp visas
 	pager pager
 	note  string // i stället för innehållet: binär fil, för stor fil
 }
@@ -239,6 +240,9 @@ func (f *files) title() string {
 }
 
 func (f *files) hints() string {
+	if f.pick != nil {
+		return f.pick.hints()
+	}
 	if f.file != "" {
 		if f.env.narrow() {
 			return hintLine(hint("↑↓←→", "bläddra"), hint("Esc", "tillbaka"))
@@ -251,6 +255,9 @@ func (f *files) hints() string {
 	hints := []string{hint("↑↓", "välj"), hint("Enter", "öppna")}
 	if f.writer {
 		hints = append(hints, hint("E", "redigera"), hint("N", "ny fil"))
+	}
+	if !f.empty && !f.env.narrow() {
+		hints = append(hints, hint("S", "sök"))
 	}
 	if len(f.branches) > 1 {
 		hints = append(hints, hint("G", "gren"))
@@ -269,6 +276,9 @@ func (f *files) update(msg tea.Msg) (screen, tea.Cmd) {
 	if _, ok := msg.(hub.ChannelsChanged); ok {
 		f.access() // medlemskapet kan ha ändrats
 		return f, nil
+	}
+	if f.pick != nil {
+		return f, f.updatePick(msg)
 	}
 	key, ok := msg.(tea.KeyPressMsg)
 	if !ok {
@@ -318,6 +328,17 @@ func (f *files) update(msg tea.Msg) (screen, tea.Cmd) {
 			f.naming = true
 			f.input = newInput("Ny fil: "+f.dirPrefix(), 100)
 		}
+	case "s":
+		if f.message == "" && !f.empty {
+			f.pick = newSearch("", func(query string) ([]place, string) {
+				// Behörigheten kan ha ändrats sedan sökrutan öppnades.
+				if !f.access() {
+					return nil, "Projektet finns inte, eller så är du inte längre med i det."
+				}
+				texts, partial := projectTexts(f.env, f.p.ID, f.rev, f.writer)
+				return searchTexts(texts, partial, "", query)
+			})
+		}
 	case "e":
 		if f.writer && len(f.entries) > 0 && !f.entries[f.selected].Dir {
 			return f, edit(path.Join(f.dir, f.entries[f.selected].Name))
@@ -359,8 +380,39 @@ func (f *files) update(msg tea.Msg) (screen, tea.Cmd) {
 	return f, nil
 }
 
+// updatePick sköter sökningen i alla filer. Den som får skriva hamnar i
+// editorn, övriga i filen som den visas här.
+func (f *files) updatePick(msg tea.Msg) tea.Cmd {
+	chosen, closed, cmd := f.pick.update(msg, f.rows())
+	if closed {
+		f.pick = nil
+	}
+	if chosen == nil {
+		return cmd
+	}
+	to := *chosen
+	f.pick = nil
+	if f.writer {
+		id, rev := f.p.ID, f.rev
+		return goTo(func(e *env) screen {
+			s := openEditor(e, id, rev, to.path)
+			if ed, ok := s.(*editor); ok {
+				ed.jump(to.pos)
+			}
+			return s
+		})
+	}
+	f.dir = strings.TrimPrefix(path.Dir(to.path), ".")
+	f.open(to.path, "")
+	f.pager.top = max(to.pos.Line-f.rows()/2, 0)
+	return nil
+}
+
 func (f *files) view() string {
 	e := f.env
+	if f.pick != nil {
+		return f.pick.view(e)
+	}
 	if f.message != "" {
 		return styleError.Render(wrap(f.message, e.width)) + "\n\n" + styleDim.Render("Esc tar dig tillbaka.")
 	}

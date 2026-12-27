@@ -12,6 +12,20 @@ import (
 
 const exampleName = "hello-world"
 
+// example är ett färdigt projekt som går att lägga in.
+type example struct {
+	about   string
+	subject string // rubriken på den första commiten
+	command string // det kör-knappen kör, tomt = ägaren får välja själv
+	files   func(host string) map[string]string
+}
+
+var examples = map[string]example{
+	exampleName: {"Exempelprojekt: samma hälsning i tre språk", "Hello, world!", "", exampleFiles},
+	"go-grunder": {"Exempelprojekt: grunderna i Go, en lektion per fil", "Grunderna i Go",
+		"go test ./... && go run .", goExampleFiles},
+}
+
 // exampleFiles är exempelprojektets innehåll: samma hälsning i tre
 // språk, och en README som visar hur man hämtar och skickar kod.
 func exampleFiles(host string) map[string]string {
@@ -81,26 +95,38 @@ echo "Hej, ${1:-världen}!"
 	}
 }
 
-// cmdExample skapar exempelprojektet hello-world med en första commit.
-// Kontot som anges blir ägare, och alla andra konton får läsrätt.
+// cmdExample skapar ett exempelprojekt med en första commit. Kontot som
+// anges blir ägare, och alla andra konton får läsrätt.
 func cmdExample(cfg config.Config, app *core.Core, repos *repo.Store, args []string) error {
-	if len(args) != 1 {
-		return fmt.Errorf("skriv: kodbox example <ägare>, t.ex. kodbox example Stefan")
+	if len(args) < 1 || len(args) > 2 {
+		return fmt.Errorf("skriv: kodbox example <ägare> [hello-world eller go-grunder], t.ex. kodbox example Stefan go-grunder")
+	}
+	name := exampleName
+	if len(args) == 2 {
+		name = args[1]
+	}
+	ex, ok := examples[name]
+	if !ok {
+		return fmt.Errorf("det finns inget exempelprojekt som heter %s. Välj hello-world eller go-grunder", name)
 	}
 	owner, err := app.AccountFromServer(args[0])
 	if err != nil {
 		return fmt.Errorf("hittar inget konto som heter %s", args[0])
 	}
-	p, err := app.CreateProject(owner.ID, exampleName, "Exempelprojekt: samma hälsning i tre språk")
+	p, err := app.CreateProject(owner.ID, name, ex.about)
 	if err != nil {
 		return err
 	}
-	const subject = "Hello, world!"
-	if err := repos.Seed(p.ID, exampleFiles(cfg.Host), "Kodbox", subject+"\n\nExempelprojektet som följer med Kodbox.\n", time.Now()); err != nil {
+	if err := repos.Seed(p.ID, ex.files(cfg.Host), "Kodbox", ex.subject+"\n\nExempelprojektet som följer med Kodbox.\n", time.Now()); err != nil {
 		return err
 	}
-	if _, err := app.RecordPush(owner.ID, p.ID, repo.DefaultBranch, 1, subject); err != nil {
+	if _, err := app.RecordPush(owner.ID, p.ID, repo.DefaultBranch, 1, ex.subject); err != nil {
 		return err
+	}
+	if ex.command != "" {
+		if err := app.SetRunCommand(owner.ID, p.ID, ex.command); err != nil {
+			return err
+		}
 	}
 	names, err := app.AccountNamesFromServer()
 	if err != nil {

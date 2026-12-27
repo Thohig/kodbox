@@ -17,6 +17,9 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Provkör från editorn", "Ctrl+P kör projektets kommando med det du inte har sparat än, och visar resultatet under koden bara för dig. Ctrl+N går till nästa fel."},
+	{"2026-12-27", "Hitta i projektet", "Editorn fyller i ord med Tab, listar filens funktioner med Ctrl+T, går till definitionen med Ctrl+D och söker i alla filer. Ctrl+Q visar alla tangenter."},
+	{"2026-12-27", "Kodkontroll för Go", "Editorn visar syntaxfel i Go-filer när du slutar skriva. Ctrl+N går till nästa fel och Ctrl+L formaterar som gofmt."},
 	{"2026-12-27", "Ångra och sök i editorn", "Ctrl+Z ångrar det du själv har skrivit, Ctrl+F söker och ersätter, Ctrl+G går till en rad och Ctrl+U kommenterar. Indraget följer filens stil."},
 	{"2026-12-27", "Chattruta på menyn", "Huvudmenyn visar de senaste raderna i chatten i en ruta, med vilka som skriver just nu. Tryck C för att svara. I en smal terminal står det som förut under Sedan sist."},
 	{"2026-12-27", "Filarkiv", "Areor med filer som alla delar, och en egen area per projekt. Hämta och skicka med sftp och samma nyckel som du ringer upp med. Sysop slår på uppladdning per medlem. Tryck F i huvudmenyn eller A i ett projekt."},

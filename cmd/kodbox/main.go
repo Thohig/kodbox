@@ -40,7 +40,7 @@ Kommandon:
   backend                     starta Kodbox bakom växeln
   sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
   invite                      skapa en inbjudningskod
-  example <ägare>             skapa exempelprojektet hello-world
+  example <ägare> [projekt]   skapa exempelprojektet hello-world eller go-grunder
   archive-example <konto>     lägg exempelfiler i filarkivet
   migrate                     kör databasmigreringar och visa version
   backup [mapp eller fil]     skriv en kopia av databasen, projektens kod och filarkivet
