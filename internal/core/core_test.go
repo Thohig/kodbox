@@ -12,6 +12,7 @@ import (
 
 	"kodbox/internal/limits"
 	"kodbox/internal/store"
+	"kodbox/internal/vault"
 )
 
 // recorder samlar det som core meddelar hubben.
@@ -64,6 +65,7 @@ type fixture struct {
 	rec   *recorder
 	clock time.Time
 	sysop Account
+	vault Vault
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -74,7 +76,8 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 	f := &fixture{t: t, rec: &recorder{repos: map[int64]bool{}}, clock: time.Unix(1_800_000_000, 0)}
-	f.Core = New(db, Options{Notifier: f.rec, Repos: f.rec, ProjectsPerAccount: 3, MembersPerProject: 3})
+	f.vault, _ = vault.New(make([]byte, 32))
+	f.Core = New(db, Options{Notifier: f.rec, Repos: f.rec, ProjectsPerAccount: 3, MembersPerProject: 3, Vault: f.vault})
 	f.Core.now = func() time.Time { return f.clock }
 	f.sysop, err = f.CreateSysop("Stefan", newKey(t))
 	if err != nil {

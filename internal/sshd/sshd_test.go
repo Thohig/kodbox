@@ -27,6 +27,7 @@ import (
 	"kodbox/internal/relay"
 	"kodbox/internal/repo"
 	"kodbox/internal/store"
+	"kodbox/internal/vault"
 )
 
 // bbs är en riktig server på en ledig port, som testerna ringer upp med
@@ -94,6 +95,10 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			t.Fatal(err)
 		}
 		b.repos = repos
+		secrets, err := vault.Open(cfg.SecretKeyPath())
+		if err != nil {
+			t.Fatal(err)
+		}
 		docs := edit.NewRooms(cfg.DraftsDir())
 		t.Cleanup(docs.Close)
 		b.hub = hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
@@ -104,6 +109,7 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			Repos:              line.ProjectFiles{Store: repos, Docs: docs},
 			ProjectsPerAccount: cfg.Limits.ProjectsPerAccount,
 			MembersPerProject:  cfg.Limits.ProjectMembers,
+			Vault:              secrets,
 		})
 		srv := line.New(cfg, b.core, b.hub, repos, docs, log)
 		srv.Doors = b.doors

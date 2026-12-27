@@ -26,6 +26,7 @@ import (
 	"kodbox/internal/repo"
 	"kodbox/internal/sshd"
 	"kodbox/internal/store"
+	"kodbox/internal/vault"
 )
 
 const usage = `Användning: kodbox [-config fil] <kommando>
@@ -190,6 +191,10 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 	if err != nil {
 		return nil, err
 	}
+	secrets, err := vault.Open(cfg.SecretKeyPath())
+	if err != nil {
+		return nil, fmt.Errorf("nyckelfilen för hemligheter: %w", err)
+	}
 	docs := edit.NewRooms(cfg.DraftsDir())
 	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
 	app := core.New(db, core.Options{
@@ -199,6 +204,7 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		Repos:              line.ProjectFiles{Store: repos, Docs: docs},
 		ProjectsPerAccount: l.ProjectsPerAccount,
 		MembersPerProject:  l.ProjectMembers,
+		Vault:              secrets,
 	})
 	srv := line.New(cfg, app, h, repos, docs, log)
 	srv.Doors = doors()

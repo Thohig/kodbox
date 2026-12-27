@@ -25,6 +25,10 @@ type Config struct {
 	// egna äldre backuper i mappen. 0 = ta aldrig bort något.
 	BackupKeepDays int `toml:"backup_keep_days"`
 
+	// SecretKeyFile är nyckelfilen för hemligheter i databasen. Tom
+	// betyder secret.key i data_dir. Skapas vid första starten.
+	SecretKeyFile string `toml:"secret_key_file"`
+
 	// Timezone är tidszonen för alla klockslag som visas och loggas,
 	// oavsett vad serverns egen klocka är inställd på.
 	Timezone string `toml:"timezone"`
@@ -149,6 +153,15 @@ func (c Config) Location() *time.Location {
 
 // ProjectsDir är där projektens Git-arkiv ligger.
 func (c Config) ProjectsDir() string { return filepath.Join(c.DataDir, "projects") }
+
+// SecretKeyPath är nyckelfilen som hemligheter i databasen krypteras
+// med. Den ska inte ligga i samma backup som databasen.
+func (c Config) SecretKeyPath() string {
+	if c.SecretKeyFile != "" {
+		return c.SecretKeyFile
+	}
+	return filepath.Join(c.DataDir, "secret.key")
+}
 
 // DraftsDir är där editorns osparade ändringar ligger.
 func (c Config) DraftsDir() string { return filepath.Join(c.DataDir, "drafts") }

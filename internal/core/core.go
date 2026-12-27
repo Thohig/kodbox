@@ -74,6 +74,8 @@ type Options struct {
 	Repos              Repos // nil = inga arkiv skapas (tester)
 	ProjectsPerAccount int   // 0 = 10
 	MembersPerProject  int   // 0 = 20
+
+	Vault Vault // nil = inga hemligheter kan lagras
 }
 
 type Core struct {

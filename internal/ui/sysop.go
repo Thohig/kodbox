@@ -496,6 +496,8 @@ var auditLabels = map[string]string{
 	"key.remove":           "tog bort nyckel",
 	"message.delete":       "tog bort chattrad",
 	"channel.create":       "skapade kanalen",
+	"secret.set":           "lade in en hemlighet på kontot",
+	"secret.delete":        "tog bort en hemlighet från kontot",
 	"feature.on":           "slog på en funktion för",
 	"feature.off":          "stängde av en funktion för",
 	"project.delete":       "tog bort projektet",
