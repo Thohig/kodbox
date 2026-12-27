@@ -22,6 +22,8 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
+	"kodbox/internal/repo"
+	"kodbox/internal/sysinfo"
 )
 
 // Deps är det som är gemensamt för alla anslutningar.
@@ -30,6 +32,10 @@ type Deps struct {
 	Hub      *hub.Hub
 	Limits   config.Limits
 	CodeRate *limits.Rate // kodförsök per IP
+
+	Repos  *repo.Store         // projektens Git-arkiv
+	Host   string              // serverns adress, för att visa hur man klonar
+	Server func() sysinfo.Info // uppgifter om servern, nil = visas inte
 }
 
 // Conn beskriver en anslutning.
@@ -58,7 +64,11 @@ type Position struct {
 	Screen  string `json:"screen"`
 	Channel int64  `json:"channel,omitempty"` // chatten: vilken kanal
 	Input   string `json:"input,omitempty"`   // chatten: den halvskrivna raden
-	Offset  int    `json:"offset,omitempty"`  // chatten: hur långt upp man har bläddrat
+	Offset  int    `json:"offset,omitempty"`  // chatten och filer: hur långt man har bläddrat
+
+	Project int64  `json:"project,omitempty"` // projektskärmarna: vilket projekt
+	Rev     string `json:"rev,omitempty"`     // filer och historik: gren eller commit
+	Path    string `json:"path,omitempty"`    // filer: mapp eller fil
 }
 
 // KickMsg skickas utifrån när linjen ska brytas.
@@ -142,6 +152,16 @@ func resume(e *env, saved []byte) screen {
 		return resumeChat(e, pos)
 	case "who":
 		return newWho(e)
+	case "info":
+		return newInfo(e)
+	case "projects":
+		return newProjects(e)
+	case "project":
+		return newProject(e, pos.Project)
+	case "files":
+		return resumeFiles(e, pos)
+	case "history":
+		return resumeHistory(e, pos)
 	case "keys":
 		return newKeys(e)
 	case "sysop":

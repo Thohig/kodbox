@@ -9,6 +9,7 @@ import (
 
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
+	"kodbox/internal/sysinfo"
 )
 
 type sysopMode int
@@ -16,6 +17,8 @@ type sysopMode int
 const (
 	sysopMenu sysopMode = iota
 	sysopAccounts
+	sysopFeatures // funktioner för det valda kontot
+	sysopProjects
 	sysopChannelName
 	sysopChannelTopic
 	sysopLog
@@ -32,6 +35,11 @@ type sysop struct {
 
 	code        string // nyskapad inbjudningskod, visas en gång
 	openInvites int
+
+	features     []core.FeatureInfo
+	featureIndex int
+	projects     []core.ProjectSummary
+	confirmName  string // projektet som väntar på J/N för borttagning
 
 	accounts []core.Account
 	online   map[int64]bool
@@ -55,6 +63,10 @@ func (s *sysop) title() string {
 	switch s.mode {
 	case sysopAccounts:
 		return "Sysop · Konton"
+	case sysopFeatures:
+		return "Sysop · Funktioner"
+	case sysopProjects:
+		return "Sysop · Projekt"
 	case sysopChannelName, sysopChannelTopic:
 		return "Sysop · Ny kanal"
 	case sysopLog:
@@ -69,7 +81,17 @@ func (s *sysop) hints() string {
 		if s.confirm {
 			return hintLine(hint("J", "ja, stäng av"), hint("N", "nej"))
 		}
+		if s.env.narrow() {
+			return hintLine(hint("Enter", "av/på"), hint("F", "funktioner"), hint("Esc", "åter"))
+		}
+		return hintLine(hint("↑↓", "välj"), hint("Enter", "stäng av/öppna"), hint("F", "funktioner"), hint("Esc", "tillbaka"))
+	case sysopFeatures:
 		return hintLine(hint("↑↓", "välj"), hint("Enter", "av/på"), hint("Esc", "tillbaka"))
+	case sysopProjects:
+		if s.confirmName != "" {
+			return hintLine(hint("J", "ja, ta bort"), hint("N", "nej"))
+		}
+		return hintLine(hint("↑↓", "välj"), hint("T", "ta bort"), hint("Esc", "tillbaka"))
 	case sysopChannelName, sysopChannelTopic:
 		return hintLine(hint("Enter", "fortsätt"), hint("Esc", "avbryt"))
 	case sysopLog:
@@ -121,6 +143,10 @@ func (s *sysop) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch s.mode {
 	case sysopAccounts:
 		return s, s.updateAccounts(key)
+	case sysopFeatures:
+		return s, s.updateFeatures(key)
+	case sysopProjects:
+		return s, s.updateProjects(key)
 	case sysopChannelName, sysopChannelTopic:
 		return s, s.updateChannel(key, msg)
 	case sysopLog:
@@ -144,6 +170,9 @@ func (s *sysop) updateMenu(key tea.KeyPressMsg) (screen, tea.Cmd) {
 	case "k":
 		s.mode, s.code = sysopAccounts, ""
 		return s, s.loadAccounts()
+	case "p":
+		s.mode, s.code, s.selected = sysopProjects, "", 0
+		return s, s.loadProjects()
 	case "n":
 		s.mode, s.code = sysopChannelName, ""
 		s.input = newInput("Kanalens namn: #", 16)
@@ -183,6 +212,9 @@ func (s *sysop) updateAccounts(key tea.KeyPressMsg) tea.Cmd {
 		s.selected = max(s.selected-1, 0)
 	case "down":
 		s.selected = min(s.selected+1, len(s.accounts)-1)
+	case "f", "F":
+		s.mode, s.featureIndex = sysopFeatures, 0
+		return s.loadFeatures()
 	case "enter":
 		if !target.Disabled {
 			if target.ID == s.env.account.ID {
@@ -198,6 +230,127 @@ func (s *sysop) updateAccounts(key tea.KeyPressMsg) tea.Cmd {
 		return s.loadAccounts()
 	}
 	return nil
+}
+
+func (s *sysop) loadFeatures() tea.Cmd {
+	features, err := s.env.deps.Core.Features(s.env.account.ID, s.accounts[s.selected].ID)
+	if err != nil {
+		s.mode = sysopAccounts
+		return s.fail(err)
+	}
+	s.features = features
+	return nil
+}
+
+func (s *sysop) updateFeatures(key tea.KeyPressMsg) tea.Cmd {
+	s.message = ""
+	switch key.String() {
+	case "esc":
+		s.mode = sysopAccounts
+	case "up":
+		s.featureIndex = max(s.featureIndex-1, 0)
+	case "down":
+		s.featureIndex = min(s.featureIndex+1, len(s.features)-1)
+	case "enter", "space":
+		f, target := s.features[s.featureIndex], s.accounts[s.selected]
+		if err := s.env.deps.Core.SetFeature(s.env.account.ID, target.ID, f.Feature, !f.Enabled); err != nil {
+			return s.fail(err)
+		}
+		state := "avstängt"
+		if !f.Enabled {
+			state = "påslaget"
+		}
+		s.message, s.good = f.Name+" är "+state+" för "+target.Name+".", true
+		return s.loadFeatures()
+	}
+	return nil
+}
+
+func (s *sysop) loadProjects() tea.Cmd {
+	projects, err := s.env.deps.Core.AllProjects(s.env.account.ID)
+	if err != nil {
+		s.mode = sysopMenu
+		return s.fail(err)
+	}
+	s.projects = projects
+	s.selected = min(s.selected, max(len(projects)-1, 0))
+	return nil
+}
+
+func (s *sysop) updateProjects(key tea.KeyPressMsg) tea.Cmd {
+	if s.confirmName != "" {
+		s.confirmName = ""
+		if strings.ToLower(key.String()) != "j" || len(s.projects) == 0 {
+			return nil
+		}
+		target := s.projects[s.selected]
+		if err := s.env.deps.Core.DeleteProject(s.env.account.ID, target.ID); err != nil {
+			return s.fail(err)
+		}
+		s.message, s.good = "Projektet "+target.Name+" är borttaget.", true
+		return s.loadProjects()
+	}
+	s.message = ""
+	switch strings.ToLower(key.String()) {
+	case "esc":
+		s.selected = 0
+		return s.loadMenu()
+	case "up":
+		s.selected = max(s.selected-1, 0)
+	case "down":
+		s.selected = min(s.selected+1, max(len(s.projects)-1, 0))
+	case "t":
+		if len(s.projects) > 0 {
+			s.confirmName = s.projects[s.selected].Name
+		}
+	}
+	return nil
+}
+
+func (s *sysop) viewFeatures() string {
+	target := s.accounts[s.selected]
+	var b strings.Builder
+	b.WriteString(styleTitle.Render("Funktioner för "+target.Name) + "\n\n")
+	for i, f := range s.features {
+		marker, name := "  ", fmt.Sprintf("%-8s", f.Name)
+		if i == s.featureIndex {
+			marker, name = styleKey.Render("› "), styleBold.Render(name)
+		}
+		state := styleDim.Render("av")
+		if f.Enabled {
+			state = styleGood.Render("på")
+		}
+		b.WriteString(marker + name + " " + state + "\n")
+	}
+	return b.String() + s.status() + "\n\n" +
+		styleDim.Render(wrap("Ändringen gäller direkt, även om kontot är inne. Chatten är alltid på. GitHub och e-post finns inte än, men valet sparas.", s.env.width))
+}
+
+func (s *sysop) viewProjects() string {
+	e := s.env
+	var b strings.Builder
+	title := fmt.Sprintf("%d projekt", len(s.projects))
+	b.WriteString(styleTitle.Render(title) + "\n\n")
+	start, end := window(len(s.projects), s.selected, max(e.bodyHeight()-6, 1))
+	for i := start; i < end; i++ {
+		p := s.projects[i]
+		marker, name := "  ", fmt.Sprintf("%-20s", p.Name)
+		if i == s.selected {
+			marker, name = styleKey.Render("› "), styleBold.Render(name)
+		}
+		size := ""
+		if e.deps.Repos != nil {
+			if n, err := e.deps.Repos.Size(p.ID); err == nil {
+				size = "  " + sysinfo.Size(uint64(n))
+			}
+		}
+		b.WriteString(marker + name + " " + styleDim.Render(fmt.Sprintf("%s, %d med%s", p.Owner, p.Members, size)) + "\n")
+	}
+	if s.confirmName != "" {
+		b.WriteString("\n" + styleKey.Render(wrap("Ta bort "+s.confirmName+" med kod, historik och kanal? Det går inte att ångra. [J/N]", e.width)))
+	}
+	return b.String() + s.status() + "\n\n" +
+		styleDim.Render(wrap("Du ser att projekten finns och kan ta bort dem, men inte läsa dem.", e.width))
 }
 
 func (s *sysop) updateChannel(key tea.KeyPressMsg, msg tea.Msg) tea.Cmd {
@@ -262,6 +415,10 @@ func (s *sysop) view() string {
 	switch s.mode {
 	case sysopAccounts:
 		return s.viewAccounts()
+	case sysopFeatures:
+		return s.viewFeatures()
+	case sysopProjects:
+		return s.viewProjects()
 	case sysopChannelName, sysopChannelTopic:
 		s.input.SetWidth(max(s.env.width-len(s.input.Prompt)-2, 5))
 		return styleTitle.Render("Ny kanal") + "\n\n" + s.input.View() + "\n" + s.status()
@@ -281,7 +438,8 @@ func (s *sysop) view() string {
 	}
 	out := strings.Join([]string{
 		item("I", invites),
-		item("K", "Konton: stäng av eller öppna"),
+		item("K", "Konton och funktioner"),
+		item("P", "Projekt"),
 		item("N", "Ny kanal"),
 		item("G", "Logg"),
 	}, "\n") + "\n"
@@ -338,6 +496,9 @@ var auditLabels = map[string]string{
 	"key.remove":           "tog bort nyckel",
 	"message.delete":       "tog bort chattrad",
 	"channel.create":       "skapade kanalen",
+	"feature.on":           "slog på en funktion för",
+	"feature.off":          "stängde av en funktion för",
+	"project.delete":       "tog bort projektet",
 }
 
 func (s *sysop) viewLog() string {

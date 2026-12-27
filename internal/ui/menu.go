@@ -18,13 +18,19 @@ type menuItem struct {
 	label string
 	open  func(*env) tea.Cmd
 	sysop bool // visas bara för sysop (core kontrollerar ändå varje åtgärd)
+
+	// feature: visas bara för den som har funktionen påslagen. Även det
+	// kontrollerar core vid varje åtgärd.
+	feature core.Feature
 }
 
 func menuItems() []menuItem {
 	return []menuItem{
 		{key: "c", label: "Chatt", open: func(e *env) tea.Cmd { return goTo(newChat) }},
+		{key: "p", label: "Projekt", open: func(e *env) tea.Cmd { return goTo(newProjects) }, feature: core.FeatureProjects},
 		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho) }},
 		{key: "n", label: "Mina nycklar", open: func(e *env) tea.Cmd { return goTo(newKeys) }},
+		{key: "i", label: "Info", open: func(e *env) tea.Cmd { return goTo(newInfo) }},
 		{key: "s", label: "Sysop", open: func(e *env) tea.Cmd { return goTo(newSysop) }, sysop: true},
 		{key: "l", label: "Lägg på", open: func(e *env) tea.Cmd { return hangUp(goodbye(e)) }},
 	}
@@ -32,10 +38,19 @@ func menuItems() []menuItem {
 
 // menu är välkomstskärmen: logotyp, "Sedan sist" och huvudmenyn.
 type menu struct {
-	env     *env
-	news    []core.News
-	online  int
-	message string
+	env      *env
+	news     []core.News
+	projects []core.ProjectNews
+	shown    []menuItem // menyvalen som gäller för kontot just nu
+	online   int
+	message  string
+}
+
+type menuTick struct{ owner *menu }
+
+// init håller rutan med serverns uppgifter färsk.
+func (m *menu) init() tea.Cmd {
+	return tea.Tick(10*time.Second, func(time.Time) tea.Msg { return menuTick{m} })
 }
 
 func newMenu(e *env) *menu {
@@ -53,6 +68,19 @@ func (m *menu) reload() tea.Cmd {
 		e.account = account
 		m.news, err = e.deps.Core.SinceLast(e.account.ID, 2)
 	}
+	if err == nil {
+		m.projects, err = e.deps.Core.ProjectsSinceLast(e.account.ID, 1)
+	}
+	m.shown = m.shown[:0]
+	for _, item := range menuItems() {
+		if item.sysop && !e.account.IsSysop() {
+			continue
+		}
+		if item.feature != "" && !e.deps.Core.Can(e.account.ID, item.feature) {
+			continue
+		}
+		m.shown = append(m.shown, item)
+	}
 	m.online = len(e.deps.Hub.Online())
 	if err != nil {
 		var cmd tea.Cmd
@@ -66,20 +94,16 @@ func (m *menu) title() string { return "Huvudmeny" }
 
 func (m *menu) hints() string { return styleDim.Render("Välj med bokstaven inom hakparentes") }
 
-func (m *menu) items() []menuItem {
-	var items []menuItem
-	for _, item := range menuItems() {
-		if !item.sysop || m.env.account.IsSysop() {
-			items = append(items, item)
-		}
-	}
-	return items
-}
+func (m *menu) items() []menuItem { return m.shown }
 
 func (m *menu) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hub.Posted, hub.Deleted, hub.PresenceChanged, hub.ChannelsChanged, hub.AccountChanged, hub.ProjectActivity:
 		return m, m.reload()
+	case menuTick:
+		if msg.owner == m {
+			return m, m.init()
+		}
 	case tea.KeyPressMsg:
 		for _, item := range m.items() {
 			if strings.ToLower(msg.String()) == item.key {
@@ -108,6 +132,12 @@ func (m *menu) view() string {
 		items = append(items, styleDim.Render("[")+styleKey.Render(strings.ToUpper(item.key))+styleDim.Render("] ")+item.label)
 	}
 	menuText := strings.Join(items, "\n")
+	// I en bred terminal står rutorna om servern och det senaste i
+	// Kodbox till höger om menyn.
+	const menuWidth = 19
+	if side := boxes(e, e.width-menuWidth); side != "" {
+		menuText = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(menuWidth).Render(menuText), side)
+	}
 	if m.message != "" {
 		menuText += "\n\n" + styleError.Render(m.message)
 	}
@@ -122,7 +152,7 @@ func (m *menu) view() string {
 	}
 	room := max(e.bodyHeight()-lipgloss.Height(logo)-fixed, 1)
 	if len(news) > room {
-		news = append(news[:room-1], styleDim.Render("  … och mer i chatten"))
+		news = append(news[:room-1], styleDim.Render("  … och mer"))
 	}
 
 	return logo + "\n\n" + greeting + "\n\n" +
@@ -132,8 +162,8 @@ func (m *menu) view() string {
 // newsLines är "Sedan sist" som färdiga rader: per kanal antalet nya
 // rader och de senaste av dem.
 func (m *menu) newsLines() []string {
-	if len(m.news) == 0 {
-		return []string{styleDim.Render("  Inget nytt i chatten.")}
+	if len(m.news) == 0 && len(m.projects) == 0 {
+		return []string{styleDim.Render("  Inget nytt.")}
 	}
 	var lines []string
 	for _, n := range m.news {
@@ -144,6 +174,16 @@ func (m *menu) newsLines() []string {
 		lines = append(lines, fmt.Sprintf("  %s  %s", styleAccent.Render("#"+n.Channel.Name), styleGood.Render(fmt.Sprintf("%d %s", n.Unread, count))))
 		for _, msg := range n.Latest {
 			lines = append(lines, "    "+styleDim.Render(clock(msg.At))+" "+styleBold.Render(msg.Author)+": "+msg.Body)
+		}
+	}
+	for _, n := range m.projects {
+		count := "nya händelser i koden"
+		if n.Unseen == 1 {
+			count = "ny händelse i koden"
+		}
+		lines = append(lines, fmt.Sprintf("  %s  %s", styleAccent.Render(n.Project.Name), styleGood.Render(fmt.Sprintf("%d %s", n.Unseen, count))))
+		for _, ev := range n.Latest {
+			lines = append(lines, "    "+eventLine(ev))
 		}
 	}
 	return lines

@@ -201,7 +201,7 @@ func TestReadingChatClearsSinceLast(t *testing.T) {
 	tm.press("c")
 	tm.expect("Bo: Läs mig")
 	tm.press("\x1b") // tillbaka till menyn
-	tm.expect("Inget nytt i chatten")
+	tm.expect("Inget nytt.")
 
 	// Det som kommer medan man läser räknas som läst även om man
 	// lägger på mitt i chatten.

@@ -31,3 +31,26 @@ func Line(s string) string {
 	}
 	return strings.TrimSpace(norm.NFC.String(b.String()))
 }
+
+// Code rensar flerradig text som ska visas som den är, till exempel en
+// fil eller en diff ur ett Git-arkiv. Radbrytningar behålls och tabbar
+// blir fyra mellanslag. Allt annat som Line tar bort tas bort även här,
+// men mellanslag i början och slutet av raderna får vara kvar.
+func Code(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			b.WriteRune(r)
+		case r == '\t':
+			b.WriteString("    ")
+		case r == unicode.ReplacementChar:
+		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs, unicode.Zl, unicode.Zp):
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}

@@ -40,7 +40,7 @@ func TestTour(t *testing.T) {
 			tm.expect("prata?")
 			tm.show("Chatten")
 			tm.press("\x1b")
-			tm.expect("Inget nytt i chatten")
+			tm.expect("Inget nytt.")
 
 			tm.press("v")
 			tm.expect("1 inne just nu")

@@ -23,6 +23,8 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
+	"kodbox/internal/repo"
+	"kodbox/internal/sysinfo"
 	"kodbox/internal/ui"
 )
 
@@ -53,6 +55,9 @@ type Server struct {
 	hub  *hub.Hub
 	log  *slog.Logger
 
+	repos  *repo.Store
+	server *sysinfo.Reader
+
 	guestsTotal *limits.Slots // gäster på kodskärmen totalt
 	guestsPerIP *limits.Slots
 	codeRate    *limits.Rate // kodförsök per IP
@@ -62,10 +67,11 @@ type Server struct {
 	closing  bool
 }
 
-func New(cfg config.Config, c *core.Core, h *hub.Hub, log *slog.Logger) *Server {
+func New(cfg config.Config, c *core.Core, h *hub.Hub, repos *repo.Store, log *slog.Logger) *Server {
 	l := cfg.Limits
 	return &Server{
 		cfg: cfg, core: c, hub: h, log: log,
+		repos: repos, server: sysinfo.NewReader(cfg.DataDir),
 		guestsTotal: limits.NewSlots(l.GuestsTotal),
 		guestsPerIP: limits.NewSlots(l.GuestsPerIP),
 		codeRate:    limits.NewRate(l.CodeAttemptsPerIPPerHour, time.Hour),
@@ -127,7 +133,7 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 		name = conn.Account.Name
 	}
 	s.log.Info("uppkopplad", "konto", name, "ip", ip)
-	farewell, position := run.run(ui.New(ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate}, conn))
+	farewell, position := run.run(ui.New(s.deps(), conn))
 	s.log.Info("nedkopplad", "konto", name, "ip", ip)
 
 	if run.restarting.Load() {
@@ -138,6 +144,11 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 	}
 	say(t, "NO CARRIER")
 	return false, nil
+}
+
+func (s *Server) deps() ui.Deps {
+	return ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate,
+		Repos: s.repos, Host: s.cfg.Host, Server: s.server.Get}
 }
 
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar

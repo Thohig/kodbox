@@ -20,6 +20,7 @@ import (
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
 	"kodbox/internal/relay"
+	"kodbox/internal/repo"
 	"kodbox/internal/sshd"
 	"kodbox/internal/store"
 )
@@ -142,15 +143,22 @@ func cmdInvite(app *core.Core) error {
 }
 
 // newApp sätter ihop hubben, reglerna och sessionshanteringen.
-func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) *line.Server {
+func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, error) {
 	l := cfg.Limits
+	repos, err := repo.New(cfg.ProjectsDir())
+	if err != nil {
+		return nil, err
+	}
 	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
 	app := core.New(db, core.Options{
-		Notifier:      h,
-		ChatRate:      limits.NewRate(l.ChatMessages, l.ChatWindow()),
-		ChatMaxLength: l.ChatMaxLength,
+		Notifier:           h,
+		ChatRate:           limits.NewRate(l.ChatMessages, l.ChatWindow()),
+		ChatMaxLength:      l.ChatMaxLength,
+		Repos:              repos,
+		ProjectsPerAccount: l.ProjectsPerAccount,
+		MembersPerProject:  l.ProjectMembers,
 	})
-	return line.New(cfg, app, h, log)
+	return line.New(cfg, app, h, repos, log), nil
 }
 
 // onSignal kör stop vid Ctrl+C eller SIGTERM, med fem sekunder på sig.
@@ -174,7 +182,10 @@ func onSignal(log *slog.Logger, stop func(context.Context)) <-chan struct{} {
 // cmdServe kör allt i ett program. Enklast, men en omstart bryter linjerna.
 func cmdServe(cfg config.Config, db *sql.DB) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	lines := newApp(cfg, db, log)
+	lines, err := newApp(cfg, db, log)
+	if err != nil {
+		return err
+	}
 	srv, err := sshd.New(cfg, log, func(t line.Terminal) {
 		if restarting, _ := lines.Serve(t); restarting {
 			fmt.Fprintln(t, line.RestartNotice)
@@ -200,7 +211,11 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 // byts ut vid en uppdatering.
 func cmdBackend(cfg config.Config, db *sql.DB) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	backend, err := relay.ListenBackend(cfg.SocketPath(), newApp(cfg, db, log), log)
+	lines, err := newApp(cfg, db, log)
+	if err != nil {
+		return err
+	}
+	backend, err := relay.ListenBackend(cfg.SocketPath(), lines, log)
 	if err != nil {
 		return err
 	}

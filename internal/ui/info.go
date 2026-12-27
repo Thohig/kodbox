@@ -1,0 +1,166 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"kodbox/internal/sanitize"
+	"kodbox/internal/sysinfo"
+)
+
+// whatsNew är de senast tillagda funktionerna, nyast först. Lägg till en
+// rad här när något nytt är klart. Short ska rymmas i rutan på
+// huvudmenyn, högst 26 tecken.
+var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Projekt med Git", "Projekt med eget Git-arkiv, medlemmar och kanal. Bläddra i filer och historik, och hämta och skicka kod med git över samma SSH-nyckel."},
+	{"2026-12-27", "Funktioner per medlem", "Sysop väljer vilka funktioner varje medlem har: projekt, och senare GitHub och e-post."},
+	{"2026-12-27", "Samma skärm efter omstart", "När Kodbox uppdateras kommer du tillbaka dit du var, med din halvskrivna rad kvar."},
+	{"2026-12-27", "Levande skrivande", "I chatten ser andra vad du skriver medan du skriver. Ctrl+T eller /skriv döljer det."},
+	{"2026-12-27", "Uppdatering utan avbrott", "Kodbox kan uppdateras utan att någon tappar linjen."},
+	{"2026-12-26", "Svensk tid", "Alla klockslag visas i svensk tid."},
+}
+
+// box ritar en ruta med rubrik i överkanten. Raderna kapas till rutans
+// bredd, och rutan får exakt den höjd som antalet rader ger.
+func box(title string, lines []string, width int) string {
+	inner := max(width-4, 1)
+	title = ansi.Truncate(title, max(inner-2, 1), "…")
+	top := styleDim.Render("╭─ ") + styleTitle.Render(title) + styleDim.Render(" "+strings.Repeat("─", max(width-5-lipgloss.Width(title), 0))+"╮")
+	out := []string{top}
+	for _, line := range lines {
+		line = ansi.Truncate(line, inner, "…")
+		pad := strings.Repeat(" ", max(inner-lipgloss.Width(line), 0))
+		out = append(out, styleDim.Render("│ ")+line+pad+styleDim.Render(" │"))
+	}
+	return strings.Join(append(out, styleDim.Render("╰"+strings.Repeat("─", max(width-2, 0))+"╯")), "\n")
+}
+
+func decimal(v float64) string {
+	return strings.Replace(fmt.Sprintf("%.2f", v), ".", ",", 1)
+}
+
+// freeOf skriver "3,1 av 3,7 GB ledigt" med enheten en gång när den är
+// samma för båda talen.
+func freeOf(free, total uint64) string {
+	f, t := sysinfo.Size(free), sysinfo.Size(total)
+	if fUnit, tUnit := f[strings.LastIndex(f, " "):], t[strings.LastIndex(t, " "):]; fUnit == tUnit {
+		f = strings.TrimSuffix(f, fUnit)
+	}
+	return f + " av " + t + " ledigt"
+}
+
+// serverLines är uppgifterna om servern, en per rad. short ger en
+// kortare form som ryms i rutan på huvudmenyn.
+func serverLines(e *env, short bool) []string {
+	if e.deps.Server == nil {
+		return nil
+	}
+	info := e.deps.Server()
+	label := func(name, value string) string { return styleDim.Render(fmt.Sprintf("%-6s", name)) + value }
+	cores := "kärnor"
+	if info.CPUs == 1 {
+		cores = "kärna"
+	}
+	cpu := fmt.Sprintf("%d %s", info.CPUs, cores)
+	if info.Load >= 0 {
+		cpu += " · last " + decimal(info.Load)
+	}
+	lines := []string{label("OS", sanitize.Line(info.OS)), label("CPU", cpu)}
+	if info.MemTotal > 0 {
+		lines = append(lines, label("Minne", freeOf(info.MemFree, info.MemTotal)))
+	} else {
+		lines = append(lines, label("Minne", "okänt"))
+	}
+	lines = append(lines, label("Disk", freeOf(info.DiskFree, info.DiskTotal)))
+	if !short {
+		lines = append(lines, label("Igång", "sedan "+clock(info.Started)+" ("+since(info.Started)+")"))
+	}
+	return lines
+}
+
+func since(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d tim", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d dagar", int(d.Hours()/24))
+}
+
+// boxes är de två rutorna på huvudmenyn, sida vid sida: servern och det
+// senaste i Kodbox. De ryms bara i en bred terminal; i en smal finns
+// samma uppgifter under Info.
+func boxes(e *env, width int) string {
+	if width < 56 || e.deps.Server == nil {
+		return ""
+	}
+	each := (width - 1) / 2
+	var news []string
+	for i, n := range whatsNew {
+		if i == 4 {
+			break
+		}
+		news = append(news, styleGood.Render("•")+" "+n.Short)
+	}
+	left := box("Servern", serverLines(e, true), each)
+	right := box("Nytt i Kodbox", news, width-1-each)
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
+}
+
+// info visar uppgifterna om servern och de senast tillagda funktionerna
+// i sin helhet.
+type info struct {
+	env   *env
+	pager pager
+}
+
+func newInfo(e *env) *info { return &info{env: e} }
+
+func (i *info) title() string      { return "Info" }
+func (i *info) hints() string      { return hintLine(hint("↑↓", "bläddra"), hint("Esc", "tillbaka")) }
+func (i *info) position() Position { return Position{Screen: "info"} }
+func (i *info) init() tea.Cmd      { return i.tick() }
+func (i *info) tick() tea.Cmd {
+	return tea.Tick(10*time.Second, func(time.Time) tea.Msg { return infoTick{i} })
+}
+
+type infoTick struct{ owner *info }
+
+func (i *info) update(msg tea.Msg) (screen, tea.Cmd) {
+	switch msg := msg.(type) {
+	case infoTick:
+		if msg.owner == i {
+			return i, i.tick() // ritar om med färska uppgifter
+		}
+	case tea.KeyPressMsg:
+		if msg.String() == "esc" || msg.String() == "q" || msg.String() == "enter" {
+			return i, goTo(newMenu)
+		}
+		i.pager.update(msg, i.env.bodyHeight())
+	}
+	return i, nil
+}
+
+func (i *info) view() string {
+	e := i.env
+	lines := []string{styleTitle.Render("Servern")}
+	for _, line := range serverLines(e, false) {
+		lines = append(lines, "  "+ansi.Truncate(line, max(e.width-2, 1), "…"))
+	}
+	lines = append(lines, "", styleTitle.Render("Nytt i Kodbox"))
+	for _, n := range whatsNew {
+		lines = append(lines, "  "+styleGood.Render("•")+" "+styleBold.Render(n.Short)+styleDim.Render("  "+n.Date))
+		for _, row := range strings.Split(lipgloss.Wrap(n.Text, max(e.width-4, 10), ""), "\n") {
+			lines = append(lines, "    "+strings.TrimRight(row, " "))
+		}
+	}
+	i.pager.lines = lines
+	return i.pager.view(e.width, e.bodyHeight())
+}

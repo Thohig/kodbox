@@ -17,6 +17,10 @@ type Config struct {
 	DataDir string `toml:"data_dir"`
 	Limits  Limits `toml:"limits"`
 
+	// Host är adressen användarna når servern på. Den visas i
+	// anvisningarna för git clone. Tom = "kodbox".
+	Host string `toml:"host"`
+
 	// Timezone är tidszonen för alla klockslag som visas och loggas,
 	// oavsett vad serverns egen klocka är inställd på.
 	Timezone string `toml:"timezone"`
@@ -39,6 +43,10 @@ type Limits struct {
 	ChatWindowSeconds         int `toml:"chat_window_seconds"`
 	ChatMaxLength             int `toml:"chat_max_length"`
 	IdleTimeoutMinutes        int `toml:"idle_timeout_minutes"`
+	ProjectsPerAccount        int `toml:"projects_per_account"`
+	ProjectMembers            int `toml:"project_members"`
+	ProjectMaxMB              int `toml:"project_max_mb"`
+	GitMinutes                int `toml:"git_minutes"`
 }
 
 // Default ger de värden som gäller när inget annat står i konfigfilen.
@@ -61,6 +69,10 @@ func Default() Config {
 			ChatWindowSeconds:         10,
 			ChatMaxLength:             500,
 			IdleTimeoutMinutes:        120,
+			ProjectsPerAccount:        10,
+			ProjectMembers:            20,
+			ProjectMaxMB:              100,
+			GitMinutes:                10,
 		},
 	}
 }
@@ -96,6 +108,10 @@ func (c Config) validate() error {
 		"chat_window_seconds":           l.ChatWindowSeconds,
 		"chat_max_length":               l.ChatMaxLength,
 		"idle_timeout_minutes":          l.IdleTimeoutMinutes,
+		"projects_per_account":          l.ProjectsPerAccount,
+		"project_members":               l.ProjectMembers,
+		"project_max_mb":                l.ProjectMaxMB,
+		"git_minutes":                   l.GitMinutes,
 	} {
 		if v <= 0 {
 			return fmt.Errorf("limits.%s måste vara större än 0", name)
@@ -125,6 +141,9 @@ func (c Config) Location() *time.Location {
 	}
 	return loc
 }
+
+// ProjectsDir är där projektens Git-arkiv ligger.
+func (c Config) ProjectsDir() string { return filepath.Join(c.DataDir, "projects") }
 
 // SocketPath är där växeln och programmet bakom den möts.
 func (c Config) SocketPath() string {

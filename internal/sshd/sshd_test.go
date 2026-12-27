@@ -23,6 +23,7 @@ import (
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
 	"kodbox/internal/relay"
+	"kodbox/internal/repo"
 	"kodbox/internal/store"
 )
 
@@ -38,6 +39,7 @@ type bbs struct {
 	addr  string
 	core  *core.Core
 	hub   *hub.Hub
+	repos *repo.Store
 	sysop core.Account
 
 	// Bara i delad drift: stoppa, krascha och starta programmet bakom
@@ -84,13 +86,21 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 	// newApp motsvarar att programmet startar: ny hubb, nya gränser,
 	// samma databas.
 	newApp := func() *line.Server {
+		repos, err := repo.New(cfg.ProjectsDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.repos = repos
 		b.hub = hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
 		b.core = core.New(db, core.Options{
-			Notifier:      b.hub,
-			ChatRate:      limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),
-			ChatMaxLength: cfg.Limits.ChatMaxLength,
+			Notifier:           b.hub,
+			ChatRate:           limits.NewRate(cfg.Limits.ChatMessages, cfg.Limits.ChatWindow()),
+			ChatMaxLength:      cfg.Limits.ChatMaxLength,
+			Repos:              repos,
+			ProjectsPerAccount: cfg.Limits.ProjectsPerAccount,
+			MembersPerProject:  cfg.Limits.ProjectMembers,
 		})
-		return line.New(cfg, b.core, b.hub, log)
+		return line.New(cfg, b.core, b.hub, repos, log)
 	}
 
 	var handle Handler
@@ -556,7 +566,7 @@ func TestWelcomeShowsSinceLast(t *testing.T) {
 	general := chans[0].ID
 
 	tm := b.dial("x", åsaKey, 80, 24)
-	tm.expect("Inget nytt i chatten")
+	tm.expect("Inget nytt.")
 	tm.press("l")
 	tm.expectHangUp()
 
@@ -575,7 +585,7 @@ func TestWelcomeShowsSinceLast(t *testing.T) {
 	// När kanalen är läst är det inget nytt nästa gång.
 	b.core.MarkRead(åsa.ID, general, last.ID)
 	tm = b.dial("x", åsaKey, 80, 24)
-	tm.expect("Inget nytt i chatten")
+	tm.expect("Inget nytt.")
 }
 
 func TestWhoIsOnlineLive(t *testing.T) {

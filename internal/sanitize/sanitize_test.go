@@ -23,3 +23,11 @@ func TestLine(t *testing.T) {
 		}
 	}
 }
+
+func TestCode(t *testing.T) {
+	got := Code("func main() {\r\n\tprintln(\"hej\x1b[2J\")\u202e\n}\n")
+	want := "func main() {\n    println(\"hej[2J\")\n}\n"
+	if got != want {
+		t.Fatalf("fick %q, väntade %q", got, want)
+	}
+}
