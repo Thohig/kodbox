@@ -1,0 +1,20 @@
+[Unit]
+Description=Kodbox backup: databasen och projektens kod
+
+[Service]
+Type=oneshot
+User=kodbox
+Group=kodbox
+ExecStart=/usr/local/bin/kodbox -config /etc/kodbox/kodbox.toml backup /var/backups/kodbox/
+
+# Läser /var/lib/kodbox och skriver bara i /var/backups/kodbox.
+StateDirectory=kodbox
+StateDirectoryMode=0700
+ReadWritePaths=/var/backups/kodbox
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true

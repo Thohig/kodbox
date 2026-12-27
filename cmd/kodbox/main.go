@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,7 +37,7 @@ Kommandon:
   invite                      skapa en inbjudningskod
   example <ägare>             skapa exempelprojektet hello-world
   migrate                     kör databasmigreringar och visa version
-  backup [fil]                skriv en kopia av databasen
+  backup [mapp eller fil]     skriv en kopia av databasen och projektens kod
 `
 
 func main() {
@@ -93,7 +95,7 @@ func run(configPath string, args []string) error {
 	case "migrate":
 		return cmdMigrate(db)
 	case "backup":
-		return cmdBackup(db, args[1:])
+		return cmdBackup(cfg, db, args[1:])
 	default:
 		flag.Usage()
 		return fmt.Errorf("okänt kommando %q", args[0])
@@ -110,15 +112,44 @@ func cmdMigrate(db *sql.DB) error {
 	return nil
 }
 
-func cmdBackup(db *sql.DB, args []string) error {
-	dest := "backup/kodbox-" + time.Now().Format("20060102-150405") + ".db"
+// cmdBackup skriver en kopia av databasen och en av projektens kod.
+// Utan argument, eller med en mapp, får filerna tidsstämplade namn, och
+// Kodbox egna backuper i mappen som är äldre än backup_keep_days tas
+// bort. Med ett filnamn skrivs databasen dit och koden bredvid.
+func cmdBackup(cfg config.Config, db *sql.DB, args []string) error {
+	dir, dbFile := "backup", ""
 	if len(args) > 0 {
-		dest = args[0]
+		if info, err := os.Stat(args[0]); (err == nil && info.IsDir()) || strings.HasSuffix(args[0], "/") {
+			dir = args[0]
+		} else {
+			dbFile = args[0]
+		}
 	}
-	if err := store.Backup(db, dest); err != nil {
+	now := time.Now()
+	codeFile := strings.TrimSuffix(dbFile, ".db") + "-projects.tar.gz"
+	if dbFile == "" {
+		base := filepath.Join(dir, store.BackupPrefix+now.Format(store.BackupStamp))
+		dbFile, codeFile = base+".db", base+"-projects.tar.gz"
+	}
+	if err := store.Backup(db, dbFile); err != nil {
 		return err
 	}
-	fmt.Println("Backup skriven till", dest)
+	fmt.Println("Databasen skriven till", dbFile)
+	if err := store.ArchiveDir(cfg.ProjectsDir(), codeFile); err != nil {
+		return err
+	}
+	fmt.Println("Projektens kod skriven till", codeFile)
+	if len(args) == 0 || dbFile != args[0] {
+		if keep := cfg.BackupKeepDays; keep > 0 {
+			n, err := store.Prune(dir, time.Duration(keep)*24*time.Hour, now)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				fmt.Printf("Tog bort %d backupfiler äldre än %d dagar.\n", n, keep)
+			}
+		}
+	}
 	return nil
 }
 

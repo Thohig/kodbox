@@ -175,7 +175,7 @@ sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
 invite                      skapa en inbjudningskod
 example <ägare>             skapa exempelprojektet hello-world
 migrate                     kör databasmigreringar och visa version
-backup [fil]                skriv en kopia av databasen
+backup [mapp eller fil]     skriv en kopia av databasen och projektens kod
 ```
 
 ## Konfiguration
@@ -200,13 +200,28 @@ storlek och längsta tid för en hämtning. Kommentarerna i filen förklarar var
 ./kodbox backup
 ```
 
-skriver en konsistent kopia till `backup/kodbox-ÅÅÅÅMMDD-TTMMSS.db`. Det går
-bra medan servern kör. Återställ genom att stoppa servern och lägga kopian
-som `data/kodbox.db`.
+skriver två filer i `backup/`: en konsistent kopia av databasen
+(`kodbox-ÅÅÅÅMMDD-TTMMSS.db`) och projektens kod
+(`kodbox-ÅÅÅÅMMDD-TTMMSS-projects.tar.gz`). Det går bra medan servern kör.
+Anger du en mapp, `./kodbox backup /var/backups/kodbox/`, hamnar filerna där,
+och Kodbox egna backuper i mappen som är äldre än `backup_keep_days`
+(14 dagar) tas bort. Andra filer i mappen rörs inte.
 
-Projektens kod ligger inte i databasen utan som Git-arkiv i `data/projects/`,
-ett per projekt. De följer inte med i `kodbox backup`, så kopiera mappen
-också, till exempel med `tar czf projects.tgz -C data projects`.
+Återställ genom att stoppa servern, lägga databaskopian som `data/kodbox.db`
+och packa upp koden: `tar xzf kodbox-...-projects.tar.gz -C data`.
+
+På en server gör `deploy/kodbox-backup.service` och
+`deploy/kodbox-backup.timer` det här varje natt:
+
+```bash
+cp deploy/kodbox-backup.* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now kodbox-backup.timer
+```
+
+Backuperna hamnar på samma disk som servern. De skyddar mot misstag och en
+trasig databas, men inte mot att disken eller servern försvinner. Kopiera dem
+till en annan plats om det ska klaras.
 
 Spara också `data/host_ed25519`. Det är serverns värdnyckel; byts den får alla
 användare en varning om att servern har ändrats.

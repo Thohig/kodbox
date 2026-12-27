@@ -4,6 +4,7 @@
 listen   = "127.0.0.1:2222"       # sätt "0.0.0.0:2222" för att nå servern utifrån
 data_dir = "data"                 # här hamnar databasen och värdnyckeln
 # host   = "kodbox.example.org"   # adressen användarna når servern på, visas i anvisningarna för git clone
+# backup_keep_days = 14   # så länge sparar "kodbox backup <mapp>" äldre backuper, 0 = för alltid
 timezone = "Europe/Stockholm"     # klockslag visas i den här tidszonen, vad servern än står på
 
 # Delad drift: "kodbox gateway" håller SSH-linjerna och "kodbox backend" är

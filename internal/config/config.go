@@ -21,6 +21,10 @@ type Config struct {
 	// anvisningarna för git clone. Tom = "kodbox".
 	Host string `toml:"host"`
 
+	// BackupKeepDays är hur länge "kodbox backup <mapp>" sparar sina
+	// egna äldre backuper i mappen. 0 = ta aldrig bort något.
+	BackupKeepDays int `toml:"backup_keep_days"`
+
 	// Timezone är tidszonen för alla klockslag som visas och loggas,
 	// oavsett vad serverns egen klocka är inställd på.
 	Timezone string `toml:"timezone"`
@@ -56,6 +60,7 @@ func Default() Config {
 		DataDir:            "data",
 		RestartWaitSeconds: 60,
 		Timezone:           "Europe/Stockholm",
+		BackupKeepDays:     14,
 		Limits: Limits{
 			ConnectionsPerIPPerMinute: 10,
 			MaxSessions:               200,
