@@ -232,7 +232,7 @@ func TestMenuBoxes(t *testing.T) {
 	tm.never("…") // inget i rutorna är kapat
 	tm.press("i")
 	tm.expect("Igång")
-	tm.expect("Levande skrivande")
+	tm.expect("Gemensam editor")
 	tm.show("Info")
 	tm.press("\x1b")
 	tm.expect("Sedan sist")
