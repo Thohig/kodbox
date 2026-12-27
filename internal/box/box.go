@@ -32,6 +32,7 @@ import (
 // Config är gränserna för en container.
 type Config struct {
 	Command    string // podman
+	Socket     string // Podmans socket hos en annan användare, tom = kör Podman direkt
 	Image      string // avbilden, som måste finnas hämtad på servern
 	MemoryMB   int    // minne, där även filerna i /work räknas
 	DiskMB     int    // storleken på /work
@@ -59,10 +60,20 @@ func name(projectID, accountID int64) string {
 	return fmt.Sprintf("kodbox-p%d-a%d", projectID, accountID)
 }
 
+// args lägger till vägen till Podman-tjänsten. Med en socket körs
+// containrarna av en annan användare än Kodbox, så att den som tar sig
+// ut ur en container inte kommer åt Kodbox databas och nycklar.
+func (r *Runner) args(args ...string) []string {
+	if r.cfg.Socket == "" {
+		return args
+	}
+	return append([]string{"--remote", "--url", "unix://" + r.cfg.Socket}, args...)
+}
+
 func (r *Runner) podman(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.cfg.Command, args...)
+	cmd := exec.CommandContext(ctx, r.cfg.Command, r.args(args...)...)
 	var out, errOut bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &out, &errOut
 	if err := cmd.Run(); err != nil {
@@ -181,8 +192,8 @@ func (p program) Run(ctx context.Context, who door.Caller, t door.Terminal) erro
 	if !termPattern.MatchString(term) {
 		term = "xterm"
 	}
-	cmd := exec.CommandContext(ctx, r.cfg.Command, "exec", "--interactive", "--tty", "--env", "TERM="+term, "--workdir", "/work", n,
-		"sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash; exec sh")
+	cmd := exec.CommandContext(ctx, r.cfg.Command, r.args("exec", "--interactive", "--tty", "--env", "TERM="+term, "--workdir", "/work", n,
+		"sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash; exec sh")...)
 	size := func(w door.Window) *pty.Winsize {
 		return &pty.Winsize{Cols: uint16(max(w.Width, 20)), Rows: uint16(max(w.Height, 5))}
 	}

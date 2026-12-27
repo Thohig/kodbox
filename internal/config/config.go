@@ -187,6 +187,7 @@ func (g GitHub) WebURL() string {
 type Containers struct {
 	Enabled    bool    `toml:"enabled"`
 	Command    string  `toml:"command"`     // tom = podman
+	Socket     string  `toml:"socket"`      // Podmans socket hos en annan användare
 	Image      string  `toml:"image"`       // måste finnas hämtad på servern
 	MemoryMB   int     `toml:"memory_mb"`   // 0 = 512
 	DiskMB     int     `toml:"disk_mb"`     // 0 = 128, räknas in i minnet

@@ -22,5 +22,10 @@ PrivateTmp=true
 PrivateDevices=true
 LimitNOFILE=4096
 
+# För containrar: Podmans klient vill ha en egen körkatalog. Själva
+# containrarna körs av användaren kodbox-run, se README.
+RuntimeDirectory=kodbox
+Environment=XDG_RUNTIME_DIR=/run/kodbox
+
 [Install]
 WantedBy=multi-user.target

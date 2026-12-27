@@ -287,22 +287,49 @@ sysop slår på **Köra kod** för kontot (S, K, välj konto, F).
 
 ### Sätta upp det på servern
 
-Podman finns i Debian 13. Kodbox kör det som sin egen användare:
+Containrarna körs av en egen användare, `kodbox-run`, och Kodbox når
+dess Podman genom en socket. Den som tar sig ut ur en container hamnar
+då hos `kodbox-run`, som inte kan läsa Kodbox databas eller nyckelfil,
+och Kodbox-tjänsten behåller alla sina skydd.
 
 ```bash
-apt install podman passt uidmap slirp4netns
-loginctl enable-linger kodbox
-runuser -u kodbox -- podman pull docker.io/library/debian:trixie
+apt install podman passt uidmap slirp4netns dbus-user-session
+useradd --system --create-home --home-dir /var/lib/kodbox-run --shell /usr/sbin/nologin kodbox-run
+usermod --add-subuids 200000-265535 --add-subgids 200000-265535 kodbox-run
+usermod -aG kodbox-run kodbox
+echo "d /run/kodbox-run 0750 kodbox-run kodbox-run -" > /etc/tmpfiles.d/kodbox-run.conf
+systemd-tmpfiles --create
+loginctl enable-linger kodbox-run
 ```
 
-Användaren `kodbox` behöver rader i `/etc/subuid` och `/etc/subgid`,
-och `kodbox-backend` behöver `XDG_RUNTIME_DIR=/run/user/<uid>` och får
-inte ha `ProtectHome`, `PrivateUsers` eller liknande som hindrar
-Podman. Avbilden hämtas aldrig av sig själv: det som står i `image`
-måste vara hämtat i förväg. Välj en avbild som har det språk ni kör.
+Lägg sedan det här i
+`/var/lib/kodbox-run/.config/systemd/user/podman.socket.d/override.conf`
+(ägd av `kodbox-run`), så att socketen hamnar där Kodbox når den:
 
-Det här är provat med ett låtsas-Podman i testerna och inte än på en
-riktig server.
+```ini
+[Socket]
+ListenStream=
+ListenStream=/run/kodbox-run/podman.sock
+SocketMode=0660
+```
+
+```bash
+systemctl --user -M kodbox-run@ enable --now podman.socket
+systemd-run --user -M kodbox-run@ --wait --pipe podman pull docker.io/library/debian:trixie
+```
+
+I `kodbox.toml`:
+
+```toml
+[containers]
+enabled = true
+image   = "docker.io/library/debian:trixie"
+socket  = "/run/kodbox-run/podman.sock"
+```
+
+Avbilden hämtas aldrig av sig själv: det som står i `image` måste vara
+hämtat i förväg. Välj en avbild som har det språk ni kör. Så här körs
+det på en Debian 13 med Podman 5.4.2.
 
 ## Doors
 
