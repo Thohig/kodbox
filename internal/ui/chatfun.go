@@ -27,6 +27,8 @@ func messageLead(m core.Message) (tag, sep string) {
 		return "[slant] ", " "
 	case core.KindCalc:
 		return "[räkna] ", ": "
+	case core.KindFilm:
+		return "[film] ", ": "
 	case core.KindPython:
 		return "[python] ", ": "
 	case core.KindPoll:
@@ -93,14 +95,16 @@ func (c *chat) post(text string) error {
 
 // evalDone kommer när en rad Python från chatten är klar.
 type evalDone struct {
-	owner *chat
-	code  string
-	err   error
+	owner   *chat
+	command string
+	code    string
+	err     error
 }
 
 // python kör en rad Python i en tom engångscontainer. Svaret visas i
 // kanalen där raden skrevs, även om man har gått därifrån under tiden.
-func (c *chat) python(code string) (tea.Cmd, error) {
+// Med /film är svaret bilder som spelas upp.
+func (c *chat) python(command, code string) (tea.Cmd, error) {
 	e, channel := c.env, c.channel().ID
 	code, err := e.deps.Core.StartPython(e.account.ID, channel, code)
 	if err != nil {
@@ -111,11 +115,18 @@ func (c *chat) python(code string) (tea.Cmd, error) {
 	}
 	k, boxes, me := e.deps.Core, e.deps.Boxes, e.account.ID
 	return func() tea.Msg {
+		if command == "/film" {
+			frames, note, err := boxes.Film(context.Background(), me, code)
+			if err == nil {
+				_, err = k.FinishFilm(me, channel, code, frames, note)
+			}
+			return evalDone{c, command, code, err}
+		}
 		res, err := boxes.Eval(context.Background(), me, code)
 		if err == nil {
 			_, err = k.FinishPython(me, channel, code, res.Output, res.TimedOut, runbox.EvalTimeout)
 		}
-		return evalDone{c, code, err}
+		return evalDone{c, command, code, err}
 	}, nil
 }
 
@@ -129,7 +140,7 @@ func (c *chat) pythonDone(msg evalDone) tea.Cmd {
 		return nil
 	}
 	if c.input.Value() == "" { // så att det går att försöka igen
-		c.input.SetValue("/python " + msg.code)
+		c.input.SetValue(msg.command + " " + msg.code)
 		c.input.CursorEnd()
 	}
 	if errors.Is(msg.err, runbox.ErrStart) {
@@ -149,6 +160,7 @@ func helpLines(rows, width int) []string {
 		{"/slant", "singla slant"},
 		{"/räkna 1250 * 1,25", "räkna ut. Även 25% av 200 och sqrt(2)"},
 		{"/python 2**64", "kör en rad Python, om du får köra kod"},
+		{"/film ['*'*i for i in range(9)]", "Python som ritar en bild i taget"},
 		{"/fråga Fika? ja, nej", "starta en omröstning"},
 		{"/rösta 1", "rösta, eller ändra din röst"},
 		{"/klar", "avsluta din omröstning"},

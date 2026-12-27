@@ -222,6 +222,16 @@ func TestReadingChatClearsSinceLast(t *testing.T) {
 	tm.expect("Bo: Var tog du vägen?")
 }
 
+// thumbRow är raden där rullningslistens markör börjar, -1 utan list.
+func thumbRow(tm *term) int {
+	for i, line := range strings.Split(tm.text(), "\n") {
+		if strings.Contains(line, "█") {
+			return i
+		}
+	}
+	return -1
+}
+
 func TestChatScrollback(t *testing.T) {
 	b := startBBS(t, func(l *config.Limits) { l.ChatMessages = 1000 })
 	åsa, åsaKey := b.member("Åsa")
@@ -234,12 +244,20 @@ func TestChatScrollback(t *testing.T) {
 	tm := b.dial("x", åsaKey, 80, 24)
 	tm.expect("Lägg på")
 	tm.press("c")
+	tm.expect("Esc meny")
 	tm.expect("rad nummer 250.")
+	tm.show("Rullningslisten längst ner")
+	if low := thumbRow(tm); low < 15 {
+		t.Errorf("listen står på rad %d längst ner i historiken", low)
+	}
 	for i := 0; i < 20; i++ { // bläddra förbi allt som hämtades först
 		tm.press("\x1b[5~") // PgUp
 	}
 	tm.expect("rad nummer 1.")
 	tm.expect("äldre rader")
+	if high := thumbRow(tm); high < 0 || high > 4 {
+		t.Errorf("listen står på rad %d längst upp i historiken", high)
+	}
 
 	// Nya rader flyttar inte texten medan man läser gammalt.
 	b.core.Post(bo.ID, chans[0].ID, "en ny rad")

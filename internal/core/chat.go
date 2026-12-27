@@ -65,6 +65,10 @@ type Message struct {
 	Detail    string // rader som visas under raden, till exempel en körnings utskrift
 	At        time.Time
 	Deleted   bool
+
+	// Frames är en films bilder. De följer bara med när filmen är ny och
+	// sparas aldrig; Detail är den sista bilden.
+	Frames []string
 }
 
 // quietAfter är hur länge ett projekts kanal kan stå utan nya rader eller
@@ -144,11 +148,16 @@ func (c *Core) Post(actorID, channelID int64, text string) (Message, error) {
 // post skriver en rad av det givna slaget. extra körs i samma
 // transaktion när raden har fått sitt nummer; ger den fel skrivs inget.
 func (c *Core) post(actorID, channelID int64, kind Kind, text, detail string, extra func(tx *sql.Tx, messageID int64) error) (Message, error) {
+	return c.postMessage(Message{ChannelID: channelID, AccountID: actorID, Kind: kind, Body: text, Detail: detail}, extra)
+}
+
+func (c *Core) postMessage(m Message, extra func(tx *sql.Tx, messageID int64) error) (Message, error) {
+	actorID, channelID, kind := m.AccountID, m.ChannelID, m.Kind
 	actor, err := c.active(c.db, actorID)
 	if err != nil {
 		return Message{}, err
 	}
-	body := sanitize.Line(text)
+	body := sanitize.Line(m.Body)
 	if body == "" {
 		return Message{}, ErrEmptyMessage
 	}
@@ -156,17 +165,17 @@ func (c *Core) post(actorID, channelID int64, kind Kind, text, detail string, ex
 		return Message{}, ErrTooLong
 	}
 	// Python har redan räknats, när koden startade.
-	if kind != KindPython && c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
+	if kind != KindPython && kind != KindFilm && c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
 		return Message{}, ErrTooFast
 	}
 	_, audience, err := c.channel(c.db, actorID, channelID)
 	if err != nil {
 		return Message{}, err
 	}
-	m := Message{ChannelID: channelID, AccountID: actorID, Author: actor.Name, Kind: kind, Body: body, Detail: detail, At: time.Unix(c.unix(), 0)}
+	m.Author, m.Body, m.At = actor.Name, body, time.Unix(c.unix(), 0)
 	err = c.inTx(func(tx *sql.Tx) error {
 		res, err := tx.Exec(`INSERT INTO messages (channel_id, account_id, kind, body, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			channelID, actorID, kind, body, detail, m.At.Unix())
+			channelID, actorID, kind, body, m.Detail, m.At.Unix())
 		if err != nil {
 			return err
 		}

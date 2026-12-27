@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ const (
 	KindPoll   Kind = "poll"
 	KindPython Kind = "python"
 	KindCalc   Kind = "calc"
+	KindFilm   Kind = "film"
 )
 
 const (
@@ -171,6 +173,47 @@ func (c *Core) FinishPython(actorID, channelID int64, code, output string, timed
 		detail = "(inget svar, använd print)"
 	}
 	return c.post(actorID, channelID, KindPython, code, detail, nil)
+}
+
+// Gränserna för en film. Bilderna är lika höga, så att chatten inte
+// hoppar medan den spelas.
+const (
+	filmFrames = 60
+	filmRows   = 12
+	filmCols   = 100
+)
+
+// FinishFilm visar koden och filmen i kanalen. Bilderna skickas bara till
+// dem som är inne; det som sparas är den sista. note är ett fel i koden
+// och blir en egen bild sist.
+func (c *Core) FinishFilm(actorID, channelID int64, code string, frames []string, note string) (Message, error) {
+	if err := c.pythonAccess(actorID, channelID); err != nil {
+		return Message{}, err
+	}
+	frames = slices.Clone(frames[:min(len(frames), filmFrames)])
+	if len(frames) == 0 && note == "" {
+		note = "(inga bilder, skriv ut något och använd bild())"
+	}
+	if note != "" {
+		frames = append(frames, note)
+	}
+	rows := 1
+	for i, frame := range frames {
+		lines := strings.Split(strings.TrimRight(sanitize.Code(frame), "\n"), "\n")
+		lines = lines[:min(len(lines), filmRows)]
+		for j, line := range lines {
+			if r := []rune(line); len(r) > filmCols {
+				lines[j] = string(r[:filmCols])
+			}
+		}
+		rows = max(rows, len(lines))
+		frames[i] = strings.Join(lines, "\n")
+	}
+	for i, frame := range frames {
+		frames[i] = frame + strings.Repeat("\n", rows-1-strings.Count(frame, "\n"))
+	}
+	return c.postMessage(Message{ChannelID: channelID, AccountID: actorID, Kind: KindFilm, Body: code,
+		Detail: frames[len(frames)-1], Frames: frames}, nil)
 }
 
 // parsePoll delar upp "Vad äter vi? pizza, sushi" i frågan och svaren.

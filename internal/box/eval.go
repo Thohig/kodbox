@@ -40,6 +40,12 @@ except Exception as e:
 // Eval kör en kort bit Python i en tom engångscontainer, utan kod från
 // något projekt. Varje konto kan köra en i taget.
 func (r *Runner) Eval(ctx context.Context, accountID int64, code string) (Result, error) {
+	return r.python(ctx, accountID, pythonEval, code, onceOutput)
+}
+
+// python kör script, som i sin tur kör code ur filen kod.py. Av
+// utskriften behålls slutet, högst output byte.
+func (r *Runner) python(ctx context.Context, accountID int64, script, code string, output int) (Result, error) {
 	// Att fråga Podman räcker inte: två rader tätt efter varandra hinner
 	// båda fråga innan den första containern finns.
 	r.mu.Lock()
@@ -70,7 +76,7 @@ func (r *Runner) Eval(ctx context.Context, accountID int64, code string) (Result
 		return out.Close()
 	}
 	// Projekt noll finns inte, så namnet krockar inte med en provkörning.
-	res, err := r.draft(ctx, 0, accountID, "python3 -I -c '"+pythonEval+"'", EvalTimeout, source)
+	res, err := r.draft(ctx, 0, accountID, "python3 -I -c '"+script+"'", EvalTimeout, output, source)
 	if errors.Is(err, ErrBusy) {
 		return res, ErrEvalBusy
 	}

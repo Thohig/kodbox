@@ -203,3 +203,30 @@ func TestPythonInChat(t *testing.T) {
 		t.Fatalf("avstängt på servern: %v", err)
 	}
 }
+
+func TestFinishFilm(t *testing.T) {
+	f := newFixture(t)
+	bo, _ := f.member("Bo")
+	channels, _ := f.Channels(bo.ID)
+	ch := channels[0].ID
+	f.opts.Containers = true
+	if _, err := f.FinishFilm(bo.ID, ch, "x", []string{"a"}, ""); !errors.Is(err, ErrFeatureOff) {
+		t.Fatalf("utan funktionen: %v", err)
+	}
+	f.SetFeature(f.sysop.ID, bo.ID, FeatureRun, true)
+	m, err := f.FinishFilm(bo.ID, ch, "x", []string{"a\x1b[2J", "b\nc", strings.Repeat("d\n", 50)}, "fel")
+	if err != nil || m.Kind != KindFilm || len(m.Frames) != 4 || strings.TrimSpace(m.Detail) != "fel" {
+		t.Fatalf("%+v %v", m, err)
+	}
+	for _, frame := range m.Frames {
+		if strings.Contains(frame, "\x1b") || strings.Count(frame, "\n") != filmRows-1 {
+			t.Errorf("bild: %q", frame)
+		}
+	}
+	if m, _ := f.FinishFilm(bo.ID, ch, "x", make([]string, 500), ""); len(m.Frames) != filmFrames {
+		t.Errorf("%d bilder", len(m.Frames))
+	}
+	if m, _ := f.FinishFilm(bo.ID, ch, "x", nil, ""); !strings.Contains(m.Detail, "inga bilder") {
+		t.Errorf("%+v", m)
+	}
+}

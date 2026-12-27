@@ -36,7 +36,7 @@ func onceName(projectID int64) string { return fmt.Sprintf("kodbox-once-p%d", pr
 // Namnet gör att ett projekt bara kan ha en körning i taget, och
 // körningen räknas mot serverns tak för containrar.
 func (r *Runner) Once(ctx context.Context, projectID int64, command string, source func(io.Writer) error) (Result, error) {
-	return r.once(ctx, onceName(projectID), command, OnceTimeout, source)
+	return r.once(ctx, onceName(projectID), command, OnceTimeout, onceOutput, source)
 }
 
 // ErrBusy betyder att kontot redan provkör ett utkast i projektet.
@@ -47,10 +47,10 @@ var ErrBusy = errors.New("du provkör redan i det här projektet. Vänta tills d
 // hör till kontot, så den stoppas om kontot stängs av. Avbryts ctx tas
 // containern bort direkt.
 func (r *Runner) Draft(ctx context.Context, projectID, accountID int64, command string, source func(io.Writer) error) (Result, error) {
-	return r.draft(ctx, projectID, accountID, command, OnceTimeout, source)
+	return r.draft(ctx, projectID, accountID, command, OnceTimeout, onceOutput, source)
 }
 
-func (r *Runner) draft(ctx context.Context, projectID, accountID int64, command string, limit time.Duration, source func(io.Writer) error) (Result, error) {
+func (r *Runner) draft(ctx context.Context, projectID, accountID int64, command string, limit time.Duration, output int, source func(io.Writer) error) (Result, error) {
 	n := onceName(projectID) + "-a" + strconv.FormatInt(accountID, 10)
 	names, err := r.names(ctx)
 	if err != nil {
@@ -59,10 +59,10 @@ func (r *Runner) draft(ctx context.Context, projectID, accountID int64, command 
 	if slices.Contains(names, n) {
 		return Result{}, ErrBusy
 	}
-	return r.once(ctx, n, command, limit, source)
+	return r.once(ctx, n, command, limit, output, source)
 }
 
-func (r *Runner) once(ctx context.Context, n, command string, limit time.Duration, source func(io.Writer) error) (Result, error) {
+func (r *Runner) once(ctx context.Context, n, command string, limit time.Duration, output int, source func(io.Writer) error) (Result, error) {
 	names, err := r.names(ctx)
 	if err != nil {
 		return Result{}, ErrStart
@@ -99,7 +99,7 @@ func (r *Runner) once(ctx context.Context, n, command string, limit time.Duratio
 	reader, writer := io.Pipe()
 	go func() { writer.CloseWithError(source(writer)) }()
 	defer reader.Close()
-	out := &tail{max: onceOutput}
+	out := &tail{max: output}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = reader, out, out
 
 	// Avbryts körningen ska den ta slut direkt, även om något som den

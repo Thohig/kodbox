@@ -66,6 +66,8 @@ type chat struct {
 	wanted     int64          // en dold kanal man har öppnat och som därför visas
 	picking    bool           // väljer kanal i listan över alla
 	pick       int
+	films      map[int64]*film // filmer som spelas, per rad
+	filmTimer  bool
 	draftSent  string
 	draftTimer bool
 
@@ -313,7 +315,12 @@ func (c *chat) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hub.Posted:
 		c.posted(msg.Message)
-		return c, nil
+		return c, c.playFilm(msg.Message)
+	case filmTick:
+		if msg.owner != c {
+			return c, nil
+		}
+		return c, c.nextFrames()
 	case hub.Deleted:
 		c.replace(msg.Message)
 		return c, nil
@@ -592,8 +599,8 @@ func (c *chat) send() (screen, tea.Cmd) {
 		c.message, c.good = "Borta. En tangent tar dig tillbaka.", true
 		return c, nil
 	}
-	if command, code, _ := strings.Cut(text, " "); strings.EqualFold(command, "/python") {
-		cmd, err := c.python(code)
+	if command, code, _ := strings.Cut(text, " "); strings.EqualFold(command, "/python") || strings.EqualFold(command, "/film") {
+		cmd, err := c.python(strings.ToLower(command), code)
 		if err != nil {
 			c.message, cmd = fail(err)
 			return c, cmd
@@ -794,6 +801,9 @@ func (c *chat) view() string {
 		window[rows-1] = styleDim.Render("Här är det tomt. Skriv något!")
 	}
 
+	if !c.help && !c.picking {
+		c.addScrollbar(window, start)
+	}
 	if c.help {
 		window = helpLines(rows, c.width())
 	}
@@ -823,7 +833,7 @@ func (c *chat) view() string {
 	window = append(window, drafts...)
 	body := c.onlineLine() + "\n" + strings.Join(window, "\n")
 	if c.listed() {
-		body = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(c.width()).Render(strings.Join(window, "\n")),
+		body = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(c.pane()).Render(strings.Join(window, "\n")),
 			strings.Join(c.onlineList(len(window)), "\n"))
 	}
 	return c.tabs() + "\n" + body + "\n" + status + "\n" + input
@@ -889,12 +899,44 @@ const onlineWidth = 22
 // namnen på en rad överst.
 func (c *chat) listed() bool { return c.env.width >= 80 }
 
-// width är bredden som chattraderna får.
+// width är bredden som chattraderna får. Kolumnen efter dem är
+// rullningslistens, även när den inte syns, så att texten inte bryts om.
+// En smal terminal har ingen list, eftersom texten behöver bredden.
 func (c *chat) width() int {
+	if c.env.narrow() {
+		return c.pane()
+	}
+	return c.pane() - 1
+}
+
+// pane är bredden på chattraderna och rullningslisten.
+func (c *chat) pane() int {
 	if c.listed() {
 		return c.env.width - onlineWidth - 1
 	}
 	return c.env.width
+}
+
+// addScrollbar ritar en list till höger om raderna som visar var i
+// historiken man är. Den syns bara när det finns något att bläddra till.
+// Finns det äldre rader som inte är hämtade når den inte ända upp.
+func (c *chat) addScrollbar(window []string, start int) {
+	rows, total := len(window), len(c.lines)
+	if total <= rows || rows < 3 || c.env.narrow() {
+		return
+	}
+	size := max(rows*rows/total, 1)
+	top := start * (rows - size) / (total - rows)
+	if c.more {
+		top = min(max(top, 1), rows-size)
+	}
+	for i := range window {
+		mark := styleDim.Render("░")
+		if i >= top && i < top+size {
+			mark = styleAccent.Render("█")
+		}
+		window[i] += strings.Repeat(" ", max(c.width()-lipgloss.Width(window[i]), 0)) + mark
+	}
 }
 
 // onlineList är listan över vilka som är inne, exakt rows rader hög. De

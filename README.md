@@ -86,13 +86,14 @@ Du kan också skapa en kod direkt på servern:
 | **S** | Huvudmenyn | Sysop-menyn (bara sysop) |
 | **L** | Huvudmenyn | Lägg på |
 | Tab | Chatten | Byt kanal |
-| PgUp/PgDn, ↑↓ | Chatten | Bläddra i historiken |
+| PgUp/PgDn, ↑↓ | Chatten | Bläddra i historiken. Listen till höger visar var du är (inte i en smal terminal) |
 | Ctrl+T eller `/skriv` | Chatten | Dölj eller visa ditt skrivande för andra |
 | `/borta` eller `/borta lunch` | Chatten | Visa dig som borta, med eller utan orsak, tills nästa tangent |
 | `/tärning`, `/tärning 2t6+3` | Chatten | Slå tärning |
 | `/slant` | Chatten | Singla slant |
 | `/räkna 1250 * 1,25` | Chatten | Räkna ut något |
 | `/python 2**64` | Chatten | Kör en rad Python (om *Köra kod* är påslaget för kontot) |
+| `/film [' ' * x + '>o)' for x in range(30)]` | Chatten | Spela upp bilder som Python ritar (kräver också *Köra kod*) |
 | `/fråga Mat? pizza, sushi` | Chatten | Starta en omröstning |
 | `/rösta 1`, `/klar` | Chatten | Rösta, och avsluta sin omröstning |
 | `/jag dansar`, `/kram Cia` | Chatten | Visa vad du gör: `* Bo dansar` |
@@ -139,6 +140,14 @@ inget nät och ingen kod från något projekt, och försvinner efteråt, så ing
 finns kvar till nästa rad. Den avbryts efter tio sekunder. Av en lång
 utskrift visas de tolv sista raderna. Var och en kan köra en i taget, och
 containern räknas mot serverns gräns.
+
+**Film i chatten.** `/film` kör en rad Python på samma sätt och med samma
+gränser, men spelar upp bilderna på samma plats i chatten, fem i sekunden.
+Är det sista en lista blir varje värde en bild. Annars tar `bild()` det som
+har skrivits ut sedan förra bilden, och `bild(text)` visar texten. En film
+är högst 60 bilder på 12 rader och 100 tecken, och koden stoppas när den
+sextionde är ritad. Bara de som är inne i kanalen ser filmen. Den sista
+bilden är den som sparas i historiken.
 
 **Tysta projektkanaler** döljs i kanalraden när ingen har skrivit och inget
 har körts där på ett dygn. De kommer tillbaka så fort något händer, och en

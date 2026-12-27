@@ -61,6 +61,7 @@ func TestBoardScreens(t *testing.T) {
 	bo.expect("Nytt i Kodbox")
 	bo.show("Menyn med rutan")
 	bo.press("a")
+	bo.expect("KODBOX · Anslagstavla") // rutan på menyn visar också "1 svar"
 	bo.expect("1 svar")
 	bo.press("\r")
 	bo.expect("jag är med")
@@ -234,6 +235,39 @@ func TestPythonInChat(t *testing.T) {
 			t.Errorf("podman fick inte %s", want)
 		}
 	}
+	if left, _ := os.ReadDir(filepath.Join(dir, "c")); len(left) != 0 {
+		t.Errorf("containrar kvar: %v", left)
+	}
+}
+
+func TestFilmInChat(t *testing.T) {
+	b, dir := boxBBS(t, 1)
+	bo, boKey := b.member("Bo")
+	_, ciaKey := b.member("Cia")
+	b.core.SetFeature(b.sysop.ID, bo.ID, core.FeatureRun, true)
+	tm, cia := b.dial("x", boKey, 80, 24), b.dial("x", ciaKey, 38, 24)
+	for _, x := range []*term{tm, cia} {
+		x.expect("Lägg på")
+		x.press("c")
+		x.expect("Här är det tomt")
+	}
+	// Båda ser bilderna efter varandra, på samma plats.
+	tm.typeLine("/film ['ruta %d av 8' % n for n in range(1, 9)]")
+	for _, n := range []string{"2", "5", "8"} {
+		tm.expect("  ruta " + n + " av 8")
+		cia.expect("  ruta " + n + " av 8")
+	}
+	tm.never("  ruta 7 av 8")
+	tm.typeLine("/film print('a'); bild(); print('b\\nc'); bild(); 1/0")
+	tm.expect("  ZeroDivisionError: division by zero")
+	tm.typeLine("/film while True: bild('x' * 500)") // stoppas av antalet bilder
+	tm.expect("[film] Bo: while True")
+	history, _ := b.core.History(bo.ID, 1, 0, 1)
+	if m := history[0]; m.Kind != core.KindFilm || m.Detail != strings.Repeat("x", 100) || m.Frames != nil {
+		t.Errorf("sparat: %+v", m)
+	}
+	cia.typeLine("/film ['a']")
+	cia.expect("> /film ['a']")
 	if left, _ := os.ReadDir(filepath.Join(dir, "c")); len(left) != 0 {
 		t.Errorf("containrar kvar: %v", left)
 	}
