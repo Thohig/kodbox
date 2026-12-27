@@ -77,8 +77,10 @@ Du kan också skapa en kod direkt på servern:
 | Tangent | Var | Vad |
 |---|---|---|
 | **C** | Huvudmenyn | Chatt |
+| **P** | Huvudmenyn | Projekt (om funktionen är påslagen för kontot) |
 | **V** | Huvudmenyn | Vilka som är inne just nu |
 | **N** | Huvudmenyn | Mina nycklar |
+| **I** | Huvudmenyn | Info: servern och det senaste i Kodbox |
 | **S** | Huvudmenyn | Sysop-menyn (bara sysop) |
 | **L** | Huvudmenyn | Lägg på |
 | Tab | Chatten | Byt kanal |
@@ -98,6 +100,69 @@ Sysop kan skapa inbjudningskoder och kanaler, stänga av och öppna konton och
 läsa loggen över vad sysopar har gjort. Att stänga av ett konto bryter dess
 pågående sessioner direkt.
 
+**Huvudmenyn** har två rutor i en bred terminal: servern (operativsystem,
+processor, minne och ledigt på disken) och de senast tillagda funktionerna.
+I en smal terminal finns samma uppgifter under **I**. Listan över nyheter
+står i `internal/ui/info.go`; lägg till en rad där när något nytt är klart.
+
+## Projekt
+
+Ett projekt är ett Git-arkiv med medlemmar och en egen kanal. Tryck **P** i
+huvudmenyn och **N** för att skapa ett. Namnet får innehålla a–z, siffror,
+`-` och `_`.
+
+- **Bara medlemmarna ser projektet**, dess kod och dess kanal. Sysop ser att
+  det finns och kan ta bort det, men kan inte läsa det.
+- **Roller:** ägaren bestämmer allt, *skriva* får hämta och skicka kod,
+  *läsa* får bara hämta. Ägaren lägger till medlemmar under **M**.
+- **I programmet** bläddrar du i filer (**F**) med färgad syntax och i
+  historiken (**H**) med ändringarna i varje commit.
+- **Sedan sist** på huvudmenyn visar nya pushar i dina projekt.
+
+Kod hämtas och skickas med vanlig git, med samma SSH-nyckel som du ringer
+upp med:
+
+```sh
+git clone ssh://kodbox.example.org/hello-world
+git push
+```
+
+Kör servern på en annan port än 22 anger du den i adressen:
+`ssh://localhost:2222/hello-world`. Sätt `host` i konfigen så visar Kodbox
+rätt adress i projektet.
+
+Det här är det enda undantaget från "ingen exec". SSH-servern släpper igenom
+`git-upload-pack` och `git-receive-pack` med ett projektnamn, och inget
+annat. Inte heller de körs som klienten skrev dem: Kodbox slår upp
+projektet, kontrollerar i `core` att nyckelns konto får det den ber om och
+startar git själv med arkivets sökväg. Dessutom gäller:
+
+- Historia skrivs inte över och grenar tas inte bort (tvingad push nekas).
+- Program i arkivet (hooks) körs aldrig.
+- En push får vara högst `project_max_mb`, och ett projekt som nått den
+  storleken tar inte emot mer.
+- Högst två hämtningar eller pushar åt gången per konto.
+
+`git` måste vara installerat på servern (`apt install git`).
+
+**Exempelprojekt.** `kodbox example <ägare>` skapar projektet `hello-world`
+med en första commit. Kontot du anger blir ägare och alla andra konton får
+läsrätt.
+
+## Funktioner per medlem
+
+Sysop väljer vilka funktioner varje konto har: **S**, **K**, välj kontot och
+tryck **F**.
+
+| Funktion | Standard | |
+|---|---|---|
+| Projekt | på | |
+| GitHub | av | finns inte än, valet sparas |
+| E-post | av | finns inte än, valet sparas |
+
+Ändringen gäller direkt, även för den som är inne, och den kontrolleras i
+`core` vid varje åtgärd och inte bara i menyn. Chatten är alltid på.
+
 ## Kommandon
 
 ```
@@ -108,6 +173,7 @@ gateway                     starta bara växeln som håller SSH-linjerna
 backend                     starta Kodbox bakom växeln
 sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
 invite                      skapa en inbjudningskod
+example <ägare>             skapa exempelprojektet hello-world
 migrate                     kör databasmigreringar och visa version
 backup [fil]                skriv en kopia av databasen
 ```
@@ -122,7 +188,8 @@ cp kodbox.example.toml kodbox.toml
 
 I filen ställer du in adress, datamapp och alla gränser: anslutningar per
 IP-adress, oregistrerade anslutningar, kodförsök, sessioner per konto och
-chattrader per tidsenhet. Kommentarerna i filen förklarar varje rad.
+chattrader per tidsenhet, och för projekt: antal per konto, medlemmar,
+storlek och längsta tid för en hämtning. Kommentarerna i filen förklarar varje rad.
 
 `kodbox.toml`, `data/` (databas och värdnyckel) och `backup/` ligger i
 `.gitignore` och ska aldrig checkas in.
@@ -136,6 +203,10 @@ chattrader per tidsenhet. Kommentarerna i filen förklarar varje rad.
 skriver en konsistent kopia till `backup/kodbox-ÅÅÅÅMMDD-TTMMSS.db`. Det går
 bra medan servern kör. Återställ genom att stoppa servern och lägga kopian
 som `data/kodbox.db`.
+
+Projektens kod ligger inte i databasen utan som Git-arkiv i `data/projects/`,
+ett per projekt. De följer inte med i `kodbox backup`, så kopiera mappen
+också, till exempel med `tar czf projects.tgz -C data projects`.
 
 Spara också `data/host_ed25519`. Det är serverns värdnyckel; byts den får alla
 användare en varning om att servern har ändrats.
@@ -175,12 +246,14 @@ cmd/kodbox/        kommandona
 internal/
   config/          läser kodbox.toml
   store/           SQLite, migreringar, backup
-  core/            reglerna: konton, nycklar, koder, roller, chatt, logg
+  core/            reglerna: konton, nycklar, koder, roller, chatt, projekt, logg
+  repo/            projektens Git-arkiv: skapa, läsa filer, historik och diff
+  sysinfo/         serverns operativsystem, processor, minne och disk
   hub/             vilka som är inne, utskick till sessionerna
   limits/          spärrar per IP-adress, konto och tid
   sanitize/        rensar styrkoder ur text från användare
   sshd/            SSH-servern: släpper bara in en terminal
-  line/            kör Kodbox för en uppringd terminal
+  line/            kör Kodbox för en uppringd terminal, och git för en git-klient
   relay/           växeln och programmet bakom, för uppdatering utan avbrott
   ui/              gränssnittet, en fil per skärm
 ```
@@ -194,9 +267,13 @@ Tre saker är värda att känna till innan du bygger vidare:
   klient som inte hinner med kopplas ner i stället för att bromsa de andra.
   Utkast i chatten är undantaget: de skickas högst fyra gånger i sekunden per
   person och hoppas över för en session som ligger efter.
-- **En ny funktion** (privata meddelanden, anslagstavla, projekt, doors) är
-  en ny migrering, nya metoder i `core`, en ny skärm i `ui/` och en rad i
-  `menuItems` i `ui/menu.go`.
+- **En ny funktion** (privata meddelanden, anslagstavla, doors) är en ny
+  migrering, nya metoder i `core`, en ny skärm i `ui/` och en rad i
+  `menuItems` i `ui/menu.go`. Ska sysop kunna slå av och på den per konto
+  läggs den också i listan i `core/features.go`.
+- **Det som bara vissa får se har en mottagarlista.** Händelser från en
+  projektkanal eller ett projekt skickas av hubben bara till medlemmarnas
+  sessioner.
 
 ## På en server
 
@@ -268,6 +345,8 @@ att veta:
   samma sätt.
 - **Kraschar programmet** hålls linjerna också, och systemd startar det
   igen. Då vet ingen var sessionerna stod, så alla hamnar i huvudmenyn.
+- **En pågående `git clone` eller `git push` avbryts** och får göras om.
+  Där hålls ingen linje.
 - **Gränser i minnet börjar om**, till exempel antal chattrader per tidsenhet.
 - **Växeln själv går inte att uppdatera utan avbrott.**
   `systemctl restart kodbox-gateway` bryter alla linjer. Det behövs bara när
