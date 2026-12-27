@@ -194,6 +194,36 @@ storlek och längsta tid för en hämtning. Kommentarerna i filen förklarar var
 `kodbox.toml`, `data/` (databas och värdnyckel) och `backup/` ligger i
 `.gitignore` och ska aldrig checkas in.
 
+## GitHub (valfritt)
+
+Kopplingen är avstängd som standard och valfri på tre nivåer:
+
+1. **Servern:** sätt `enabled = true` under `[github]` i `kodbox.toml`
+   och starta om `kodbox-backend`.
+2. **Medlemmen:** sysop slår på GitHub för kontot (S, K, välj konto,
+   F). Medlemmen lägger sedan in sin egen token under **G** i ett
+   projekt.
+3. **Projektet:** ägaren väljer vilket arkiv projektet hör till.
+
+Sedan går det att hämta från och skicka till GitHub, läsa och skapa
+pull requests och ärenden och kommentera, allt med den egna token.
+
+- **Token:** en finkornig personlig token som bara gäller de arkiv som
+  ska användas, med läs- och skrivrätt för Contents. Pull requests och
+  ärenden kräver motsvarande rättigheter. Den klistras in i Kodbox,
+  aldrig någon annanstans, och visas inte igen.
+- **Lagring:** krypterad i databasen med nyckelfilen `secret.key` i
+  datamappen. Nyckelfilen följer inte med i `kodbox backup`. Spara den
+  för sig: utan den får medlemmarna lägga in sina tokens igen. Den som
+  har root på servern kan komma åt både databasen och nyckelfilen.
+- **Hämta** skapar grenar som saknas och flyttar fram grenar som bara
+  ligger efter. **Skicka** tvingar aldrig. Har en gren ändrats på båda
+  håll rörs den inte: slå ihop med git på din dator.
+- **Storlek:** Kodbox kan inte veta hur stort ett arkiv är innan det
+  hämtas. Blir projektet större än `project_max_mb` sägs det efteråt.
+- Commits från editorn får adressen GitHub känner igen för den som har
+  lagt in en token, så att de räknas som medlemmens där.
+
 ## Doors och containrar (förberett)
 
 Kodbox kan lämna över en sessions terminal till ett annat program och

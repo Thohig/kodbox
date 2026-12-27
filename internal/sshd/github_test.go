@@ -3,6 +3,7 @@ package sshd
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -248,7 +249,183 @@ func TestGitHubOffOnServer(t *testing.T) {
 	tm.never("GitHub")
 }
 
-// items2 fylls på när pull requests och ärenden testas.
+// items2 är ärenden, pull requests och kommentarer.
 func (g *fakeGitHub) items2(w http.ResponseWriter, r *http.Request, path string, user map[string]any, reply func(int, any)) {
-	http.NotFound(w, r)
+	rest, ok := strings.CutPrefix(path, "/repos/bo/hej/")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var in map[string]string
+	json.NewDecoder(r.Body).Decode(&in)
+	parts := strings.Split(rest, "/")
+	number := 0
+	if len(parts) > 1 {
+		number, _ = strconv.Atoi(parts[1])
+	}
+	find := func(pull bool) map[string]any {
+		for _, item := range g.items {
+			if item["number"] == number && (item["head"] != nil) == pull {
+				return item
+			}
+		}
+		return nil
+	}
+	list := func(pull bool) []map[string]any {
+		out := []map[string]any{}
+		for _, item := range g.items {
+			if pull && item["head"] == nil {
+				continue
+			}
+			copy := map[string]any{}
+			for k, v := range item {
+				copy[k] = v
+			}
+			if !pull && item["head"] != nil {
+				copy["pull_request"] = map[string]any{}
+			}
+			out = append(out, copy)
+		}
+		return out
+	}
+	create := func(item map[string]any) {
+		item["number"], item["state"], item["user"] = len(g.items)+1, "open", map[string]any{"login": user["login"]}
+		item["created_at"] = "2026-12-27T10:00:00Z"
+		g.items = append(g.items, item)
+		reply(201, item)
+	}
+	switch {
+	case user["login"] == "las-gh" && r.Method == "POST":
+		reply(403, map[string]any{"message": "Resource not accessible by personal access token"})
+	case rest == "pulls" && r.Method == "GET":
+		reply(200, list(true))
+	case rest == "issues" && r.Method == "GET":
+		reply(200, list(false))
+	case rest == "pulls" && r.Method == "POST":
+		if g.Head("bo/hej", in["head"]) == "" {
+			reply(422, map[string]any{"message": "Validation Failed", "errors": []map[string]any{{"message": "head branch does not exist"}}})
+			return
+		}
+		create(map[string]any{"title": in["title"], "body": in["body"], "head": map[string]any{"ref": in["head"]}, "base": map[string]any{"ref": in["base"]}})
+	case rest == "issues" && r.Method == "POST":
+		create(map[string]any{"title": in["title"], "body": in["body"]})
+	case len(parts) == 2 && r.Method == "GET":
+		item := find(parts[0] == "pulls")
+		if item == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if strings.Contains(r.Header.Get("Accept"), "diff") {
+			w.Write([]byte("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-gammal\n+ny rad \x1b[31mmed styrkod\n"))
+			return
+		}
+		reply(200, item)
+	case len(parts) == 3 && parts[2] == "comments" && r.Method == "GET":
+		out := g.comments[number]
+		if out == nil {
+			out = []map[string]any{}
+		}
+		reply(200, out)
+	case len(parts) == 3 && parts[2] == "comments" && r.Method == "POST":
+		g.comments[number] = append(g.comments[number], map[string]any{"body": in["body"], "user": map[string]any{"login": user["login"]}, "created_at": "2026-12-27T11:00:00Z"})
+		reply(201, map[string]any{})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func TestGitHubPullsAndIssues(t *testing.T) {
+	for _, size := range []struct{ cols, rows int }{{80, 24}, {38, 20}} {
+		t.Run(strconv.Itoa(size.cols), func(t *testing.T) {
+			b, gh := githubBBS(t)
+			bo, boKey := b.member("Bo")
+			p, _ := b.core.CreateProject(bo.ID, "hej", "")
+			b.core.SetFeature(b.sysop.ID, bo.ID, core.FeatureGitHub, true)
+			if err := b.core.SetGitHubToken(bo.ID, "tok-bo", core.GitHubIdentity{Login: "bo-gh", UserID: 101}); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.core.ConnectGitHub(bo.ID, p.ID, "bo/hej"); err != nil {
+				t.Fatal(err)
+			}
+			gh.Commit(t, "bo/hej", "main", "a.txt", "gammal\n")
+			gh.Commit(t, "bo/hej", "ny-sak", "a.txt", "ny rad\n")
+			// Ett ärende från någon annan, med styrkoder i texten.
+			gh.items = append(gh.items, map[string]any{"number": 1, "title": "Trasigt \x1b[2Jhär", "body": "Det \x1b]0;hej\x07fungerar inte.\n\nAndra stycket.",
+				"state": "open", "user": map[string]any{"login": "främling"}, "created_at": "2026-12-26T09:00:00Z"})
+
+			tm := b.dial("x", boKey, size.cols, size.rows)
+			tm.expect("[P] Projekt")
+			tm.press("p")
+			tm.expect("Enter öppna")
+			tm.press("\r")
+			tm.expect("[G] GitHub")
+			tm.press("g")
+			tm.expect("[I] Ärenden")
+
+			// Ärenden: lista, läsa, kommentera, skapa.
+			tm.press("i")
+			tm.expect("› #1 Trasigt")
+			tm.press("\r")
+			tm.expect("Andra stycket.")
+			tm.expect("fungerar inte")
+			tm.show("Ett ärende")
+			tm.press("k")
+			tm.expect("Din kommentar:")
+			tm.typeLine("Jag tittar på det åäö")
+			tm.expect("Kommentaren är skickad")
+			tm.expect("bo-gh")
+			tm.press("\x1b")
+			tm.expect("› #1 Trasigt")
+			tm.press("n")
+			tm.expect("Rubrik på ärendet:")
+			tm.typeLine("Nytt från Kodbox")
+			tm.expect("Beskrivning")
+			tm.typeLine("")
+			tm.expect("Ärende #2 är skapat")
+			tm.press("\x1b")
+			tm.expect("› #1 Trasigt")
+			tm.expect("#2 Nytt från Kodbox")
+			tm.press("\x1b")
+			tm.expect("[P] Pull requests")
+
+			// Pull requests: en gren som inte finns på GitHub nekas med GitHubs förklaring.
+			tm.press("p")
+			tm.expect("Här finns inga öppna")
+			tm.press("n")
+			tm.expect("Från vilken gren?")
+			tm.typeLine("saknas")
+			tm.expect("Till vilken gren?")
+			tm.typeLine("")
+			tm.expect("Rubrik:")
+			tm.typeLine("Prov")
+			tm.expect("Beskrivning")
+			tm.typeLine("")
+			tm.expect("GitHub godtog inte uppgifterna")
+			tm.press("n")
+			tm.expect("Från vilken gren?")
+			tm.typeLine("ny-sak")
+			tm.expect("Till vilken gren?")
+			tm.typeLine("")
+			tm.expect("Rubrik:")
+			tm.typeLine("En ny sak")
+			tm.expect("Beskrivning")
+			tm.typeLine("Så här")
+			tm.expect("Pull request #3 är skapad")
+			tm.expect("ny-sak → main")
+			tm.press("d")
+			tm.expect("+ny rad")
+			tm.never("\x1b[31m")
+			tm.show("Ändringarna")
+			tm.press("\x1b")
+			tm.expect("#3 En ny sak")
+			tm.press("\x1b")
+			tm.expect("› #3 En ny sak")
+			// Pull requesten räknas inte som ett ärende.
+			tm.press("\x1b")
+			tm.expect("[I] Ärenden")
+			tm.press("i")
+			tm.expect("#2 Nytt från Kodbox")
+			tm.never("#3 En ny sak")
+		})
+	}
 }
