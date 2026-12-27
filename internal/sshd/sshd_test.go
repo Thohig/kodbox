@@ -25,6 +25,7 @@ import (
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
+	"kodbox/internal/mail"
 	"kodbox/internal/relay"
 	"kodbox/internal/repo"
 	"kodbox/internal/store"
@@ -45,6 +46,7 @@ type bbs struct {
 	hub   *hub.Hub
 	repos *repo.Store
 	doors *door.Registry // tom om inte testet lägger dit något
+	mail  *mail.Client   // satt av tester som har en e-postserver
 	sysop core.Account
 
 	// Bara i delad drift: stoppa, krascha och starta programmet bakom
@@ -87,6 +89,9 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 	t.Cleanup(func() { db.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	b := &bbs{t: t, doors: door.NewRegistry()}
+	if cfg.Mail.Enabled {
+		b.mail = &mail.Client{} // testet fyller i var e-postservern finns
+	}
 
 	// newApp motsvarar att programmet startar: ny hubb, nya gränser,
 	// samma databas.
@@ -112,9 +117,11 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			MembersPerProject:  cfg.Limits.ProjectMembers,
 			Vault:              secrets,
 			GitHub:             cfg.GitHub.Enabled,
+			Mail:               cfg.Mail.Enabled,
 		})
 		srv := line.New(cfg, b.core, b.hub, repos, docs, log)
 		srv.Doors = b.doors
+		srv.Mail = b.mail
 		if cfg.GitHub.Enabled {
 			srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
 		}

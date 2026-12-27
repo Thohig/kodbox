@@ -23,6 +23,7 @@ import (
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
+	"kodbox/internal/mail"
 	"kodbox/internal/relay"
 	"kodbox/internal/repo"
 	"kodbox/internal/sshd"
@@ -207,9 +208,13 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		MembersPerProject:  l.ProjectMembers,
 		Vault:              secrets,
 		GitHub:             cfg.GitHub.Enabled,
+		Mail:               cfg.Mail.Enabled,
 	})
 	srv := line.New(cfg, app, h, repos, docs, log)
 	srv.Doors = doors()
+	if cfg.Mail.Enabled {
+		srv.Mail = &mail.Client{}
+	}
 	if cfg.GitHub.Enabled {
 		srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
 	}

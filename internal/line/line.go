@@ -26,6 +26,7 @@ import (
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
+	"kodbox/internal/mail"
 	"kodbox/internal/repo"
 	"kodbox/internal/sysinfo"
 	"kodbox/internal/ui"
@@ -65,6 +66,7 @@ type Server struct {
 	// innan servern börjar ta emot samtal. Tom lista: inget visas.
 	Doors  *door.Registry
 	GitHub *github.Client // satt när GitHub-kopplingen är påslagen på servern
+	Mail   *mail.Client   // satt när e-post är påslaget på servern
 	server *sysinfo.Reader
 
 	guestsTotal *limits.Slots // gäster på kodskärmen totalt
@@ -166,7 +168,7 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 
 func (s *Server) deps() ui.Deps {
 	return ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate,
-		Repos: s.repos, Docs: s.docs, Doors: s.Doors, GitHub: s.GitHub, MaxProjectBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Host: s.cfg.Host, Server: s.server.Get}
+		Repos: s.repos, Docs: s.docs, Doors: s.Doors, GitHub: s.GitHub, Mail: s.Mail, MaxProjectBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Host: s.cfg.Host, Server: s.server.Get}
 }
 
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar

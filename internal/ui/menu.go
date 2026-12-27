@@ -28,6 +28,7 @@ func menuItems() []menuItem {
 	return []menuItem{
 		{key: "c", label: "Chatt", open: func(e *env) tea.Cmd { return goTo(newChat) }},
 		{key: "p", label: "Projekt", open: func(e *env) tea.Cmd { return goTo(newProjects) }, feature: core.FeatureProjects},
+		{key: "e", label: "Post", open: func(e *env) tea.Cmd { return goTo(newMail) }, feature: core.FeatureMail},
 		{key: "d", label: "Doors", open: func(e *env) tea.Cmd { return goTo(newDoors) }, feature: core.FeatureDoors},
 		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho) }},
 		{key: "n", label: "Mina nycklar", open: func(e *env) tea.Cmd { return goTo(newKeys) }},
@@ -79,6 +80,9 @@ func (m *menu) reload() tea.Cmd {
 		}
 		if item.feature != "" && !e.deps.Core.Can(e.account.ID, item.feature) {
 			continue
+		}
+		if item.feature == core.FeatureMail && (e.deps.Mail == nil || e.deps.Core.MailEnabled(e.account.ID) != nil) {
+			continue // e-post är inte påslaget på servern
 		}
 		if item.feature == core.FeatureDoors && len(e.deps.Doors.List()) == 0 {
 			continue // inga doors på den här servern

@@ -25,6 +25,7 @@ import (
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
+	"kodbox/internal/mail"
 	"kodbox/internal/repo"
 	"kodbox/internal/sysinfo"
 )
@@ -40,6 +41,7 @@ type Deps struct {
 	Doors           *door.Registry      // program som går att starta inifrån Kodbox
 	Repos           *repo.Store         // projektens Git-arkiv
 	GitHub          *github.Client      // nil = GitHub är inte påslaget på servern
+	Mail            *mail.Client        // nil = e-post är inte påslaget på servern
 	Host            string              // serverns adress, för att visa hur man klonar
 	MaxProjectBytes int64               // gränsen för ett projekts storlek, 0 = ingen
 	Server          func() sysinfo.Info // uppgifter om servern, nil = visas inte
@@ -176,6 +178,8 @@ func resume(e *env, saved []byte) screen {
 		return resumeEditor(e, pos)
 	case "doors":
 		return newDoors(e)
+	case "mail":
+		return newMail(e)
 	case "github":
 		return newGitHub(e, pos.Project)
 	case "history":

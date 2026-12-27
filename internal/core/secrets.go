@@ -74,6 +74,10 @@ func (c *Core) secretOwner(q querier, actorID int64, kind SecretKind) (Account, 
 // fanns. Att det hände loggas, aldrig värdet.
 func (c *Core) SetSecret(actorID int64, kind SecretKind, value string) error {
 	value = strings.TrimSpace(value)
+	// Applösenord visas ofta i grupper med mellanslag emellan.
+	if kind == SecretMail {
+		value = strings.ReplaceAll(value, " ", "")
+	}
 	if value == "" || len(value) > maxSecret || strings.ContainsFunc(value, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
 		return ErrBadSecret
 	}

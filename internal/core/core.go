@@ -78,6 +78,7 @@ type Options struct {
 	Vault Vault // nil = inga hemligheter kan lagras
 
 	GitHub bool // GitHub-kopplingen är påslagen på servern
+	Mail   bool // e-postklienten är påslagen på servern
 }
 
 type Core struct {

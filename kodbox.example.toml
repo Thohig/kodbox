@@ -41,3 +41,10 @@ git_minutes                   = 10    # längsta tid för en git clone eller pus
 # sin egen token i Kodbox.
 [github]
 enabled = false
+
+# E-postklient mot medlemmarnas egna brevlådor (IMAP och SMTP).
+# Avstängd som standard. När den är på väljer sysop vilka medlemmar som
+# får använda den, och varje medlem kopplar sin egen brevlåda med ett
+# applösenord. Kodbox lagrar inga brev.
+[mail]
+enabled = false

@@ -26,6 +26,7 @@ type Config struct {
 	BackupKeepDays int `toml:"backup_keep_days"`
 
 	GitHub GitHub `toml:"github"`
+	Mail   Mail   `toml:"mail"`
 
 	// SecretKeyFile är nyckelfilen för hemligheter i databasen. Tom
 	// betyder secret.key i data_dir. Skapas vid första starten.
@@ -177,6 +178,12 @@ func (g GitHub) WebURL() string {
 		return g.Web
 	}
 	return "https://github.com"
+}
+
+// Mail är e-postklienten mot medlemmarnas egna brevlådor. Avstängd som
+// standard, och även när den är på bestämmer sysop per medlem.
+type Mail struct {
+	Enabled bool `toml:"enabled"`
 }
 
 // SecretKeyPath är nyckelfilen som hemligheter i databasen krypteras

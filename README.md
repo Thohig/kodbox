@@ -224,6 +224,41 @@ pull requests och ärenden och kommentera, allt med den egna token.
 - Commits från editorn får adressen GitHub känner igen för den som har
   lagt in en token, så att de räknas som medlemmens där.
 
+## E-post (valfritt)
+
+En e-postklient mot medlemmens egen brevlåda, över IMAP och SMTP.
+Avstängd som standard och valfri på tre nivåer:
+
+1. **Servern:** sätt `enabled = true` under `[mail]` i `kodbox.toml`
+   och starta om `kodbox-backend`.
+2. **Medlemmen:** sysop slår på E-post för kontot (S, K, välj konto,
+   F). Funktionen är av för alla tills dess.
+3. **Brevlådan:** medlemmen trycker E i huvudmenyn och K, och skriver
+   in sin adress och ett **applösenord**. Använd aldrig det vanliga
+   lösenordet.
+
+Sedan går det att läsa, söka, flagga, arkivera, slänga, svara och
+skriva nya brev.
+
+- **Inga brev lagras i Kodbox.** De hämtas från medlemmens e-postserver
+  när de läses. Det enda som sparas är var brevlådan finns och
+  applösenordet, krypterat med `secret.key` som andra hemligheter.
+- **Applösenordet är känsligt.** Den som har root på servern kan i
+  princip komma åt det, och med tillgång till någons e-post går det att
+  återställa lösenord på andra tjänster. Det står på skärmen när man
+  kopplar brevlådan. X kopplar loss den och tar bort lösenordet.
+- **Bara krypterat och bara e-post.** IMAP på port 993 och SMTP på 465
+  eller 587 med STARTTLS. Kodbox ansluter inte till andra portar och
+  inte till adresser på det egna nätet.
+- **HTML-brev visas som text.** Bilder och annat hämtas aldrig, och
+  länkar visas med sin adress. Bilagor visas bara med namn och storlek.
+- **Kända leverantörer** fylls i av sig själva: Gmail, iCloud, Fastmail
+  och Yahoo (kontrollerat mot deras hjälpsidor 2026-12-27). För andra
+  skriver man in servrarna själv. Outlook.com, Hotmail och Proton går
+  inte: de kräver inloggning via webbläsare eller ett eget program.
+- **Skickade brev** sparas av e-postservern om den gör det själv, som
+  Gmail. Kodbox lägger ingen egen kopia i Skickat.
+
 ## Doors och containrar (förberett)
 
 Kodbox kan lämna över en sessions terminal till ett annat program och

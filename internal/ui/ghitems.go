@@ -376,7 +376,7 @@ func (g *gitHubItems) detail(item github.Item, comments []github.Comment) []stri
 	meta := state + styleDim.Render(" · "+sanitize.Line(item.User.Login)+" · "+item.Created.Local().Format("2006-01-02"))
 	add(meta)
 	if item.Head.Ref != "" {
-		add(styleAccent.Render(sanitize.Line(item.Head.Ref)+" → "+sanitize.Line(item.Base.Ref)))
+		add(styleAccent.Render(sanitize.Line(item.Head.Ref) + " → " + sanitize.Line(item.Base.Ref)))
 	}
 	add("")
 	body := strings.TrimSpace(sanitize.Code(item.Body))
