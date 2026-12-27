@@ -34,6 +34,7 @@ func menuItems() []menuItem {
 		{key: "f", label: "Filarkiv", open: func(e *env) tea.Cmd { return goTo(newArchive) }, archive: true},
 		{key: "e", label: "Post", open: func(e *env) tea.Cmd { return goTo(newMail) }, feature: core.FeatureMail},
 		{key: "d", label: "Doors", open: func(e *env) tea.Cmd { return goTo(newDoors) }, feature: core.FeatureDoors},
+		{key: "o", label: "Ormtornet", open: func(e *env) tea.Cmd { return goTo(newTowerHall) }, feature: core.FeatureTower},
 		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho) }},
 		{key: "n", label: "Mina nycklar", open: func(e *env) tea.Cmd { return goTo(newKeys) }},
 		{key: "i", label: "Info", open: func(e *env) tea.Cmd { return goTo(newInfo) }},
@@ -121,6 +122,9 @@ func (m *menu) reload() tea.Cmd {
 		}
 		if item.feature == core.FeatureDoors && len(e.deps.Doors.List()) == 0 {
 			continue // inga doors på den här servern
+		}
+		if item.feature == core.FeatureTower && (e.deps.Tower == nil || e.deps.Core.TowerAccess(e.account.ID) != nil) {
+			continue // spelet är inte påslaget på servern
 		}
 		m.shown = append(m.shown, item)
 	}

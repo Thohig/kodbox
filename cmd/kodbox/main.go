@@ -25,6 +25,7 @@ import (
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
 	"kodbox/internal/mail"
+	"kodbox/internal/ormtornet"
 	"kodbox/internal/relay"
 	"kodbox/internal/repo"
 	"kodbox/internal/sshd"
@@ -243,6 +244,7 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		GitHub:             cfg.GitHub.Enabled,
 		Mail:               cfg.Mail.Enabled,
 		Containers:         cfg.Containers.Enabled,
+		Tower:              cfg.Ormtornet.Enabled(),
 		Files: core.FileLimits{Enabled: fl.Enabled, MaxFile: int64(fl.MaxFileMB) << 20,
 			PerAccount: int64(fl.PerAccountMB) << 20, Total: int64(fl.TotalMB) << 20, Approve: fl.Approve},
 		Blobs: blobs,
@@ -258,6 +260,11 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 	}
 	if cfg.GitHub.Enabled {
 		srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
+	}
+	if o := cfg.Ormtornet; o.Enabled() {
+		if srv.Tower, err = ormtornet.New(o.Server, o.OriginURL()); err != nil {
+			return nil, err
+		}
 	}
 	return srv, nil
 }

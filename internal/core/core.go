@@ -80,6 +80,7 @@ type Options struct {
 	GitHub     bool // GitHub-kopplingen är påslagen på servern
 	Mail       bool // e-postklienten är påslagen på servern
 	Containers bool // servern kör projektens kod i containrar
+	Tower      bool // spelet Ormtornet är påslaget på servern
 
 	Files FileLimits // filarkivet; avstängt om inte Enabled är satt
 	Blobs Blobs      // nil = inget innehåll tas bort från disk (tester)

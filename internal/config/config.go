@@ -29,6 +29,7 @@ type Config struct {
 	Mail       Mail       `toml:"mail"`
 	Containers Containers `toml:"containers"`
 	Files      Files      `toml:"files"`
+	Ormtornet  Ormtornet  `toml:"ormtornet"`
 
 	// SecretKeyFile är nyckelfilen för hemligheter i databasen. Tom
 	// betyder secret.key i data_dir. Skapas vid första starten.
@@ -249,6 +250,17 @@ func (c Config) FilesDir() string { return filepath.Join(c.DataDir, "files") }
 type Mail struct {
 	Enabled bool `toml:"enabled"`
 }
+
+// Ormtornet är spelet Ormtornet, som körs på en egen server. Utan adress
+// finns det inte i Kodbox.
+type Ormtornet struct {
+	Server string `toml:"server"` // tornväktarens adress, till exempel https://example.org/ormtornet
+	Origin string `toml:"origin"` // tom = ssh://kodbox; måste vara godkänd hos tornväktaren (-origins)
+}
+
+func (o Ormtornet) Enabled() bool { return o.Server != "" }
+
+func (o Ormtornet) OriginURL() string { return or(o.Origin, "ssh://kodbox") }
 
 // SecretKeyPath är nyckelfilen som hemligheter i databasen krypteras
 // med. Den ska inte ligga i samma backup som databasen.

@@ -29,6 +29,7 @@ import (
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/mail"
+	"kodbox/internal/ormtornet"
 	"kodbox/internal/repo"
 	"kodbox/internal/sysinfo"
 )
@@ -48,6 +49,7 @@ type Deps struct {
 	Boxes           *runbox.Runner      // nil = servern kör inte kod i containrar
 	Files           *filestore.Store    // nil = filarkivet är inte påslaget på servern
 	FileLimits      config.Files        // filarkivets gränser, för att visa dem
+	Tower           *ormtornet.Client   // nil = spelet Ormtornet är inte påslaget på servern
 	Host            string              // serverns adress, för att visa hur man klonar
 	MaxProjectBytes int64               // gränsen för ett projekts storlek, 0 = ingen
 	Server          func() sysinfo.Info // uppgifter om servern, nil = visas inte
@@ -90,6 +92,8 @@ type Position struct {
 	Path    string `json:"path,omitempty"`    // filer: mapp eller fil
 	Col     int    `json:"col,omitempty"`     // editorn: markörens kolumn (raden står i Offset)
 	Area    int64  `json:"area,omitempty"`    // filarkivet: vilken area
+
+	Tower *towerSeat `json:"tower,omitempty"` // Ormtornet: tornet och vandraren
 }
 
 // KickMsg skickas utifrån när linjen ska brytas.
@@ -113,6 +117,8 @@ type env struct {
 	width, height int
 	unread        int // chattrader från andra som sessionen inte har läst
 	missed        int // chattrader som kom medan sessionen var borta
+
+	seat towerSeat // vandraren i Ormtornet, så att man kan gå tillbaka till sitt torn
 }
 
 // countUnread räknar om olästa chattrader från databasen.
@@ -200,6 +206,8 @@ func resume(e *env, saved []byte) screen {
 		return resumeEditor(e, pos)
 	case "doors":
 		return newDoors(e)
+	case "ormtornet":
+		return resumeTower(e, pos)
 	case "mail":
 		return newMail(e)
 	case "github":

@@ -16,6 +16,7 @@ const (
 	FeatureRun      Feature = "run"
 	FeatureDoors    Feature = "doors"
 	FeatureUpload   Feature = "upload"
+	FeatureTower    Feature = "ormtornet"
 )
 
 // FeatureInfo beskriver en funktion för sysop-menyn.
@@ -36,6 +37,7 @@ var features = []FeatureInfo{
 	{Feature: FeatureDoors, Name: "Doors", Default: true},
 	{Feature: FeatureRun, Name: "Köra kod", Default: false},
 	{Feature: FeatureUpload, Name: "Ladda upp filer", Default: false},
+	{Feature: FeatureTower, Name: "Ormtornet", Default: true},
 }
 
 // ErrRunOff betyder att servern inte kör kod i containrar.
@@ -60,6 +62,18 @@ func (c *Core) RunAccess(actorID, projectID int64) (Account, Project, error) {
 // som det ser ut just nu.
 func (c *Core) DoorAccess(actorID int64) (Account, error) {
 	return c.allowed(c.db, actorID, FeatureDoors)
+}
+
+// ErrTowerOff betyder att Ormtornet inte finns på servern.
+var ErrTowerOff = errors.New("Ormtornet är inte påslaget på den här servern")
+
+// TowerAccess kontrollerar att aktören får spela Ormtornet.
+func (c *Core) TowerAccess(actorID int64) error {
+	_, err := c.allowed(c.db, actorID, FeatureTower)
+	if err == nil && !c.opts.Tower {
+		err = ErrTowerOff
+	}
+	return err
 }
 
 var ErrFeatureOff = errors.New("funktionen är inte påslagen för ditt konto, be sysop om den")

@@ -79,3 +79,12 @@ enabled = false
 # hours       = 2     # sedan stoppas containern av sig själv
 # per_account = 2
 # total       = 4
+
+# Spelet Ormtornet, som körs på en egen server (tornväktaren). Utan
+# adress finns det inte i Kodbox. När adressen är satt får alla spela,
+# och sysop kan stänga av det per medlem. Kodbox skickar aldrig med
+# kontonamn eller nyckel. Tornväktaren måste ha origin bland sina
+# godkända adresser (-origins).
+[ormtornet]
+# server = "https://example.org/ormtornet"
+# origin = "ssh://kodbox"

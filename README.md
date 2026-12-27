@@ -78,6 +78,7 @@ Du kan också skapa en kod direkt på servern:
 |---|---|---|
 | **C** | Huvudmenyn | Chatt |
 | **P** | Huvudmenyn | Projekt (om funktionen är påslagen för kontot) |
+| **O** | Huvudmenyn | Ormtornet (om spelet är påslaget på servern) |
 | **V** | Huvudmenyn | Vilka som är inne just nu |
 | **N** | Huvudmenyn | Mina nycklar |
 | **I** | Huvudmenyn | Info: servern och det senaste i Kodbox |
@@ -179,6 +180,7 @@ tryck **F**.
 | Doors | på | syns bara om servern har några |
 | Köra kod | av | kräver `[containers]` i konfigen |
 | Ladda upp filer | av | kräver `[files]` i konfigen; att hämta får alla |
+| Ormtornet | på | kräver `[ormtornet]` i konfigen |
 
 Ändringen gäller direkt, även för den som är inne, och den kontrolleras i
 `core` vid varje åtgärd och inte bara i menyn. Chatten är alltid på.
@@ -528,6 +530,53 @@ areorna `texter` och `nostalgi`: en välkomsttext, ett brev från sysop,
 en `FILE_ID.DIZ`, en välkomstskärm i ANSI-färger och lite annat. Kontot
 står som uppladdare. Kommandot går att köra flera gånger.
 
+## Ormtornet (valfritt)
+
+Spelet Ormtornet i textform. Kodbox är bara ännu en klient till samma torn
+som webbsidan använder, så den som spelar över SSH möter dem som spelar i
+webbläsaren. Alla regler och texter finns i Ormtornet. Tryck **O** i
+huvudmenyn.
+
+- **Salen** visar tornen som finns. Enter kliver in, **N** reser ett nytt
+  torn och **B** öppnar Vandrarens bok, där reglerna och kartans tecken står.
+- **I lobbyn** önskar man klass med ↑↓ och mellanslag, röstar om antalet
+  AI-spelare med **+** och **-** och trycker Enter när man är redo.
+- **Under vandringen:** pilarna går, mellanslag väntar, **A** anfaller,
+  **S** tar, **D** dricker, **V** visar väskan, **L** de tidigare rundorna och
+  PgDn resten av texten. **T** och det som går att göra i rummet nämns i
+  panelen när det gäller.
+- **I slutet** finns epilogen, placeringen, allas böcker, den egna vandringen
+  och hela tornet i var sin flik.
+- **Bryts något** kommer man tillbaka som samma vandrare: när nätet hackar,
+  när Kodbox startas om i delad drift, och från salen om man har lämnat ett
+  pågående torn.
+
+Slå på det i `kodbox.toml` och starta om Kodbox (i delad drift räcker
+`kodbox-backend`):
+
+```toml
+[ormtornet]
+server = "https://example.org/ormtornet"
+```
+
+Tornväktaren släpper bara in adresser den känner till. Lägg till
+`ssh://kodbox` (eller det som står som `origin`) i dess `-origins`, med
+kommatecken mellan. Den räknar också per IP-adress, och alla i Kodbox delar
+serverns: högst 20 anslutningar, 2 torn samtidigt och 5 nya torn i timmen.
+
+Kontonamn och nycklar skickas aldrig till tornet. Det får ett slumpat märke
+per session och ger själv vandraren ett namn. Ändras protokollet säger
+Kodbox att det behöver uppdateras. Pröva mot en tornväktare på den egna
+datorn så här, det första i Ormtornets mapp:
+
+```bash
+go run . -vaktare -addr 127.0.0.1:8790 -origins ssh://kodbox -torn-flaggor "-min 1 -turtid 4s -sol 8"
+```
+
+```bash
+KODBOX_TOWER=http://127.0.0.1:8790/ormtornet go test -v -run TowerLive ./internal/sshd
+```
+
 ## Doors
 
 En door är ett program som får sessionens terminal en stund och lämnar
@@ -609,6 +658,7 @@ internal/
   repo/            projektens Git-arkiv: skapa, läsa filer, historik och diff
   files/           filarkivets innehåll på disk
   sysinfo/         serverns operativsystem, processor, minne och disk
+  ormtornet/       klienten till spelet Ormtornet
   hub/             vilka som är inne, utskick till sessionerna
   limits/          spärrar per IP-adress, konto och tid
   sanitize/        rensar styrkoder ur text från användare
