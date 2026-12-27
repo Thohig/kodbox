@@ -21,6 +21,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/door"
 	"kodbox/internal/edit"
+	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
@@ -110,9 +111,13 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			ProjectsPerAccount: cfg.Limits.ProjectsPerAccount,
 			MembersPerProject:  cfg.Limits.ProjectMembers,
 			Vault:              secrets,
+			GitHub:             cfg.GitHub.Enabled,
 		})
 		srv := line.New(cfg, b.core, b.hub, repos, docs, log)
 		srv.Doors = b.doors
+		if cfg.GitHub.Enabled {
+			srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
+		}
 		return srv
 	}
 

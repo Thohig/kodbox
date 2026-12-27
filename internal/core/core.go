@@ -76,6 +76,8 @@ type Options struct {
 	MembersPerProject  int   // 0 = 20
 
 	Vault Vault // nil = inga hemligheter kan lagras
+
+	GitHub bool // GitHub-kopplingen är påslagen på servern
 }
 
 type Core struct {

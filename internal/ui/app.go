@@ -22,6 +22,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/door"
 	"kodbox/internal/edit"
+	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/repo"
@@ -35,11 +36,13 @@ type Deps struct {
 	Limits   config.Limits
 	CodeRate *limits.Rate // kodförsök per IP
 
-	Docs   *edit.Rooms         // dokument som är öppna i editorn
-	Doors  *door.Registry      // program som går att starta inifrån Kodbox
-	Repos  *repo.Store         // projektens Git-arkiv
-	Host   string              // serverns adress, för att visa hur man klonar
-	Server func() sysinfo.Info // uppgifter om servern, nil = visas inte
+	Docs            *edit.Rooms         // dokument som är öppna i editorn
+	Doors           *door.Registry      // program som går att starta inifrån Kodbox
+	Repos           *repo.Store         // projektens Git-arkiv
+	GitHub          *github.Client      // nil = GitHub är inte påslaget på servern
+	Host            string              // serverns adress, för att visa hur man klonar
+	MaxProjectBytes int64               // gränsen för ett projekts storlek, 0 = ingen
+	Server          func() sysinfo.Info // uppgifter om servern, nil = visas inte
 }
 
 // Conn beskriver en anslutning.
@@ -173,6 +176,8 @@ func resume(e *env, saved []byte) screen {
 		return resumeEditor(e, pos)
 	case "doors":
 		return newDoors(e)
+	case "github":
+		return newGitHub(e, pos.Project)
 	case "history":
 		return resumeHistory(e, pos)
 	case "keys":

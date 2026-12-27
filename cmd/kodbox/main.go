@@ -19,6 +19,7 @@ import (
 	"kodbox/internal/config"
 	"kodbox/internal/core"
 	"kodbox/internal/edit"
+	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/line"
@@ -205,9 +206,13 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		ProjectsPerAccount: l.ProjectsPerAccount,
 		MembersPerProject:  l.ProjectMembers,
 		Vault:              secrets,
+		GitHub:             cfg.GitHub.Enabled,
 	})
 	srv := line.New(cfg, app, h, repos, docs, log)
 	srv.Doors = doors()
+	if cfg.GitHub.Enabled {
+		srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
+	}
 	return srv, nil
 }
 

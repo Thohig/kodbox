@@ -370,6 +370,15 @@ func (ed *editor) save(force bool) {
 // commitEmail är adressen som står i commits från editorn. Den går inte
 // till någon brevlåda; den skiljer bara författarna åt.
 func commitEmail(e *env, name string) string {
+	// Den som har kopplat sitt GitHub-konto står med adressen GitHub
+	// känner igen, så att ändringen räknas som dens där.
+	if e.deps.GitHub != nil {
+		if account, err := e.deps.Core.AccountFromServer(name); err == nil {
+			if who, ok := e.deps.Core.GitHubIdentityOf(account.ID); ok {
+				return who.Email()
+			}
+		}
+	}
 	host := e.deps.Host
 	if host == "" {
 		host = "kodbox"

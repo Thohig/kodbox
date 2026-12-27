@@ -35,3 +35,9 @@ projects_per_account          = 10    # projekt ett konto får äga
 project_members               = 20    # medlemmar i ett projekt
 project_max_mb                = 100   # största push som tas emot, i MB
 git_minutes                   = 10    # längsta tid för en git clone eller push
+
+# Koppling till GitHub. Avstängd som standard. När den är på väljer
+# sysop vilka medlemmar som får använda den, och varje medlem lägger in
+# sin egen token i Kodbox.
+[github]
+enabled = false

@@ -25,6 +25,8 @@ type Config struct {
 	// egna äldre backuper i mappen. 0 = ta aldrig bort något.
 	BackupKeepDays int `toml:"backup_keep_days"`
 
+	GitHub GitHub `toml:"github"`
+
 	// SecretKeyFile är nyckelfilen för hemligheter i databasen. Tom
 	// betyder secret.key i data_dir. Skapas vid första starten.
 	SecretKeyFile string `toml:"secret_key_file"`
@@ -153,6 +155,29 @@ func (c Config) Location() *time.Location {
 
 // ProjectsDir är där projektens Git-arkiv ligger.
 func (c Config) ProjectsDir() string { return filepath.Join(c.DataDir, "projects") }
+
+// GitHub är kopplingen till GitHub. Den är avstängd som standard. Även
+// när den är på bestämmer sysop per medlem, och varje medlem lägger in
+// sin egen token.
+type GitHub struct {
+	Enabled bool   `toml:"enabled"`
+	API     string `toml:"api"` // tom = https://api.github.com
+	Web     string `toml:"web"` // tom = https://github.com
+}
+
+func (g GitHub) APIURL() string {
+	if g.API != "" {
+		return g.API
+	}
+	return "https://api.github.com"
+}
+
+func (g GitHub) WebURL() string {
+	if g.Web != "" {
+		return g.Web
+	}
+	return "https://github.com"
+}
 
 // SecretKeyPath är nyckelfilen som hemligheter i databasen krypteras
 // med. Den ska inte ligga i samma backup som databasen.

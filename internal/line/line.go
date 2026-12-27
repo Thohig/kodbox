@@ -23,6 +23,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/door"
 	"kodbox/internal/edit"
+	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
 	"kodbox/internal/repo"
@@ -63,6 +64,7 @@ type Server struct {
 	// Doors är programmen som går att starta inifrån Kodbox. Sätts
 	// innan servern börjar ta emot samtal. Tom lista: inget visas.
 	Doors  *door.Registry
+	GitHub *github.Client // satt när GitHub-kopplingen är påslagen på servern
 	server *sysinfo.Reader
 
 	guestsTotal *limits.Slots // gäster på kodskärmen totalt
@@ -164,7 +166,7 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 
 func (s *Server) deps() ui.Deps {
 	return ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate,
-		Repos: s.repos, Docs: s.docs, Doors: s.Doors, Host: s.cfg.Host, Server: s.server.Get}
+		Repos: s.repos, Docs: s.docs, Doors: s.Doors, GitHub: s.GitHub, MaxProjectBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Host: s.cfg.Host, Server: s.server.Get}
 }
 
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar

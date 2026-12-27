@@ -153,6 +153,11 @@ func (c *Core) DeleteSecret(actorID int64, kind SecretKind) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNoSecret
 		}
+		if kind == SecretGitHub {
+			if _, err := tx.Exec(`DELETE FROM github_identities WHERE account_id = ?`, actorID); err != nil {
+				return err
+			}
+		}
 		return c.audit(tx, &actorID, "secret.delete", a.Name, string(kind))
 	})
 }

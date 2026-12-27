@@ -9,6 +9,7 @@ import (
 
 	"kodbox/internal/core"
 	"kodbox/internal/hub"
+	"kodbox/internal/sanitize"
 	"kodbox/internal/sysinfo"
 )
 
@@ -157,6 +158,10 @@ func (p *project) update(msg tea.Msg) (screen, tea.Cmd) {
 		return p, goTo(func(e *env) *chat { return openChat(e, channel) })
 	case "m":
 		p.mode = projectMembers
+	case "g":
+		if p.env.deps.Core.GitHubEnabled(p.env.account.ID) == nil && p.env.deps.GitHub != nil {
+			return p, goTo(func(e *env) *gitHub { return newGitHub(e, id) })
+		}
 	case "t":
 		if p.owner() {
 			p.mode = projectConfirmDelete
@@ -350,6 +355,13 @@ func (p *project) view() string {
 		return styleDim.Render("[") + styleKey.Render(key) + styleDim.Render("] ") + label
 	}
 	items := []string{item("F", "Filer"), item("H", "Historik"), item("K", "Kanalen #"+p.p.Name), item("M", "Medlemmar")}
+	if e.deps.GitHub != nil && e.deps.Core.GitHubEnabled(e.account.ID) == nil {
+		label := "GitHub"
+		if p.p.GitHubRepo != "" {
+			label += styleDim.Render("  " + sanitize.Line(p.p.GitHubRepo))
+		}
+		items = append(items, item("G", label))
+	}
 	if p.owner() {
 		items = append(items, item("T", "Ta bort projektet"))
 	}
@@ -388,6 +400,12 @@ func eventLine(ev core.ProjectEvent) string {
 		commits = "1 commit"
 	}
 	text := fmt.Sprintf("%s skickade %s till %s", styleBold.Render(ev.Author), commits, ev.Ref)
+	switch ev.Kind {
+	case "github.fetch":
+		text = fmt.Sprintf("%s hämtade %s från GitHub till %s", styleBold.Render(ev.Author), commits, ev.Ref)
+	case "github.push":
+		text = fmt.Sprintf("%s skickade %s till GitHub", styleBold.Render(ev.Author), ev.Ref)
+	}
 	if ev.Kind == "edit" {
 		text = fmt.Sprintf("%s sparade i %s", styleBold.Render(ev.Author), ev.Ref)
 	}

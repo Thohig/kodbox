@@ -38,6 +38,7 @@ type Project struct {
 	CreatedAt   time.Time
 	Role        ProjectRole // den frågandes roll
 	ChannelID   int64
+	GitHubRepo  string // "ägare/namn" på GitHub, tom = inte kopplat
 }
 
 type ProjectMember struct {
@@ -99,7 +100,7 @@ func CleanProjectName(name string) (string, error) {
 }
 
 const projectQuery = `
-	SELECT p.id, p.name, p.description, p.created_at, m.role, COALESCE(ch.id, 0)
+	SELECT p.id, p.name, p.description, p.created_at, m.role, COALESCE(ch.id, 0), p.github_repo
 	FROM projects p
 	JOIN project_members m ON m.project_id = p.id AND m.account_id = ?
 	LEFT JOIN channels ch ON ch.project_id = p.id `
@@ -107,7 +108,7 @@ const projectQuery = `
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var created int64
-	err := row.Scan(&p.ID, &p.Name, &p.Description, &created, &p.Role, &p.ChannelID)
+	err := row.Scan(&p.ID, &p.Name, &p.Description, &created, &p.Role, &p.ChannelID, &p.GitHubRepo)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}

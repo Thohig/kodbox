@@ -75,3 +75,6 @@ func newInput(prompt string, limit int) textinput.Model {
 	in.Focus()
 	return in
 }
+
+// ansiTruncate kortar en rad som kan innehålla färger.
+func ansiTruncate(line string, width int) string { return ansi.Truncate(line, width, "…") }
