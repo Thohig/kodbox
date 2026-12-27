@@ -15,6 +15,7 @@ const (
 	FeatureMail     Feature = "mail"
 	FeatureRun      Feature = "run"
 	FeatureDoors    Feature = "doors"
+	FeatureUpload   Feature = "upload"
 )
 
 // FeatureInfo beskriver en funktion för sysop-menyn.
@@ -34,6 +35,7 @@ var features = []FeatureInfo{
 	{Feature: FeatureMail, Name: "E-post", Default: false},
 	{Feature: FeatureDoors, Name: "Doors", Default: true},
 	{Feature: FeatureRun, Name: "Köra kod", Default: false},
+	{Feature: FeatureUpload, Name: "Ladda upp filer", Default: false},
 }
 
 // ErrRunOff betyder att servern inte kör kod i containrar.

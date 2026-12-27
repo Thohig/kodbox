@@ -371,6 +371,7 @@ func (c *Core) RemoveProjectMember(actorID, projectID, accountID int64) error {
 // inte att ångra. För ägaren, och för sysop som då inte behöver vara
 // medlem. När sysop gör det loggas det.
 func (c *Core) DeleteProject(actorID, projectID int64) error {
+	var blobs []string
 	err := c.inTx(func(tx *sql.Tx) error {
 		actor, err := c.active(tx, actorID)
 		if err != nil {
@@ -391,6 +392,9 @@ func (c *Core) DeleteProject(actorID, projectID int64) error {
 		} else if _, _, err := c.owner(tx, actorID, projectID); err != nil {
 			return err
 		}
+		if blobs, err = c.dropProjectFiles(tx, projectID); err != nil {
+			return err
+		}
 		for _, query := range []string{
 			`DELETE FROM read_markers WHERE channel_id IN (SELECT id FROM channels WHERE project_id = ?)`,
 			`DELETE FROM messages WHERE channel_id IN (SELECT id FROM channels WHERE project_id = ?)`,
@@ -409,6 +413,9 @@ func (c *Core) DeleteProject(actorID, projectID int64) error {
 		return c.opts.Repos.Delete(projectID)
 	})
 	if err == nil {
+		for _, blob := range blobs {
+			c.opts.Blobs.Delete(blob)
+		}
 		c.opts.Notifier.ChannelsChanged()
 	}
 	return err

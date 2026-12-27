@@ -24,6 +24,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/door"
 	"kodbox/internal/edit"
+	filestore "kodbox/internal/files"
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -45,6 +46,8 @@ type Deps struct {
 	GitHub          *github.Client      // nil = GitHub är inte påslaget på servern
 	Mail            *mail.Client        // nil = e-post är inte påslaget på servern
 	Boxes           *runbox.Runner      // nil = servern kör inte kod i containrar
+	Files           *filestore.Store    // nil = filarkivet är inte påslaget på servern
+	FileLimits      config.Files        // filarkivets gränser, för att visa dem
 	Host            string              // serverns adress, för att visa hur man klonar
 	MaxProjectBytes int64               // gränsen för ett projekts storlek, 0 = ingen
 	Server          func() sysinfo.Info // uppgifter om servern, nil = visas inte
@@ -86,6 +89,7 @@ type Position struct {
 	Rev     string `json:"rev,omitempty"`     // filer och historik: gren eller commit
 	Path    string `json:"path,omitempty"`    // filer: mapp eller fil
 	Col     int    `json:"col,omitempty"`     // editorn: markörens kolumn (raden står i Offset)
+	Area    int64  `json:"area,omitempty"`    // filarkivet: vilken area
 }
 
 // KickMsg skickas utifrån när linjen ska brytas.
@@ -202,6 +206,8 @@ func resume(e *env, saved []byte) screen {
 		return newGitHub(e, pos.Project)
 	case "runs":
 		return newRuns(e, pos.Project)
+	case "archive":
+		return resumeArchive(e, pos)
 	case "history":
 		return resumeHistory(e, pos)
 	case "keys":

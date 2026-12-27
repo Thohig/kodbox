@@ -197,11 +197,11 @@ func TestReadingChatClearsSinceLast(t *testing.T) {
 	b.core.Post(bo.ID, chans[0].ID, "Läs mig")
 
 	tm := b.dial("x", åsaKey, 80, 24)
-	tm.expect("1 ny rad")
+	tm.expect("1 oläst")
 	tm.press("c")
 	tm.expect("Bo: Läs mig")
 	tm.press("\x1b") // tillbaka till menyn
-	tm.expect("Inget nytt.")
+	tm.expect("nget nytt")
 
 	// Det som kommer medan man läser räknas som läst även om man
 	// lägger på mitt i chatten.
@@ -218,7 +218,7 @@ func TestReadingChatClearsSinceLast(t *testing.T) {
 	// Det som kommer när man är borta är nytt nästa gång.
 	b.core.Post(bo.ID, chans[0].ID, "Var tog du vägen?")
 	tm = b.dial("x", åsaKey, 80, 24)
-	tm.expect("1 ny rad")
+	tm.expect("1 oläst")
 	tm.expect("Bo: Var tog du vägen?")
 }
 

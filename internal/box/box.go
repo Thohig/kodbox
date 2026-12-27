@@ -12,6 +12,7 @@
 package box
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -221,4 +222,31 @@ func (p program) Run(ctx context.Context, who door.Caller, t door.Terminal) erro
 			return ctx.Err()
 		}
 	}
+}
+
+// ErrNotRunning betyder att kontot inte har någon container för
+// projektet.
+var ErrNotRunning = errors.New("du har ingen container igång för projektet. Starta den först")
+
+// Put lägger en fil i /work i kontots container för projektet. file
+// ska vara ett rent filnamn, utan mappar.
+func (r *Runner) Put(ctx context.Context, projectID, accountID int64, file string, size int64, content io.Reader) error {
+	if !r.Running(ctx, projectID, accountID) {
+		return ErrNotRunning
+	}
+	reader, writer := io.Pipe()
+	go func() {
+		out := tar.NewWriter(writer)
+		err := out.WriteHeader(&tar.Header{Name: file, Mode: 0o644, Size: size, ModTime: time.Now()})
+		if err == nil {
+			_, err = io.CopyN(out, content, size)
+		}
+		if err == nil {
+			err = out.Close()
+		}
+		writer.CloseWithError(err)
+	}()
+	_, err := r.podman(ctx, reader, "exec", "--interactive", name(projectID, accountID), "tar", "-xf", "-", "-C", "/work")
+	reader.CloseWithError(err)
+	return err
 }

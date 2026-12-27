@@ -176,6 +176,10 @@ func (p *project) update(msg tea.Msg) (screen, tea.Cmd) {
 		return p, goTo(func(e *env) *chat { return openChat(e, channel) })
 	case "m":
 		p.mode = projectMembers
+	case "a":
+		if p.env.deps.Files != nil {
+			return p, goTo(func(e *env) *archive { return newProjectArchive(e, id) })
+		}
 	case "r":
 		return p, p.run()
 	case "p":
@@ -397,6 +401,9 @@ func (p *project) view() string {
 			label += styleDim.Render("  " + sanitize.Line(p.p.GitHubRepo))
 		}
 		items = append(items, item("G", label))
+	}
+	if e.deps.Files != nil {
+		items = append(items, item("A", "Filarkiv"))
 	}
 	if p.canRun() {
 		items = append(items, item("R", "Kör koden i en container"))

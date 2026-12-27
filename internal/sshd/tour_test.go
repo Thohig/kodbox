@@ -28,7 +28,13 @@ func TestTour(t *testing.T) {
 			guest.show("Kodskärmen")
 
 			tm := b.dial("x", key, size.cols, size.rows)
-			for _, want := range []string{"Välkommen, Åsa!", "Sedan sist", "#allmänt  2 nya rader", "[C] Chatt", "[V] Vilka är inne", "[N] Mina nycklar", "[S] Sysop", "[L] Lägg på"} {
+			// I en bred terminal står chatten i en ruta, i en smal som
+			// rader under "Sedan sist".
+			unread := "#allmänt  2 nya rader"
+			if size.cols >= 60 {
+				unread = "Sedan sist i chatten · 2 olästa"
+			}
+			for _, want := range []string{"Välkommen, Åsa!", "Sedan sist", unread, "[C] Chatt", "[V] Vilka är inne", "[N] Mina nycklar", "[S] Sysop", "[L] Lägg på"} {
 				tm.expect(want)
 			}
 			tm.show("Välkomstskärmen")
@@ -40,7 +46,7 @@ func TestTour(t *testing.T) {
 			tm.expect("prata?")
 			tm.show("Chatten")
 			tm.press("\x1b")
-			tm.expect("Inget nytt.")
+			tm.expect("nget nytt")
 
 			tm.press("v")
 			tm.expect("1 inne just nu")

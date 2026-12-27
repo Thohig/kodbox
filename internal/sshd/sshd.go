@@ -1,6 +1,9 @@
 // Package sshd är SSH-servern. Den släpper in alla nycklar men ger dem
 // bara en sak: en terminal som lämnas vidare till Kodbox. Det finns inget
-// skal, ingen exec, ingen SFTP och ingen port forwarding.
+// skal, ingen exec och ingen port forwarding. Två undantag släpps
+// igenom, och båda lämnas till Kodbox som avgör vad kontot får: git
+// mot ett projekt, och sftp mot filarkivet. Sftp-klienten når aldrig
+// serverns egna filer.
 //
 // Vad som händer med terminalen bestämmer den som skapar servern:
 // "kodbox serve" kör Kodbox direkt, "kodbox gateway" kopplar terminalen
@@ -31,21 +34,26 @@ type Handler func(line.Terminal)
 // slutkoden. Nil betyder att git inte erbjuds.
 type GitHandler func(line.GitCall) int
 
+// FileHandler kör en sftp-anslutning mot filarkivet och ger slutkoden.
+// Nil betyder att sftp inte erbjuds.
+type FileHandler func(line.FileCall) int
+
 type Server struct {
 	cfg    config.Config
 	ssh    *ssh.Server
 	log    *slog.Logger
 	handle Handler
 	git    GitHandler
+	files  FileHandler
 
 	connRate  *limits.Rate  // nya anslutningar per IP
 	connTotal *limits.Slots // samtidiga anslutningar totalt
 }
 
-func New(cfg config.Config, log *slog.Logger, handle Handler, git GitHandler) (*Server, error) {
+func New(cfg config.Config, log *slog.Logger, handle Handler, git GitHandler, files FileHandler) (*Server, error) {
 	l := cfg.Limits
 	s := &Server{
-		cfg: cfg, log: log, handle: handle, git: git,
+		cfg: cfg, log: log, handle: handle, git: git, files: files,
 		connRate:  limits.NewRate(l.ConnectionsPerIPPerMinute, time.Minute),
 		connTotal: limits.NewSlots(l.MaxSessions + l.GuestsTotal + 20),
 	}
@@ -73,11 +81,20 @@ func New(cfg config.Config, log *slog.Logger, handle Handler, git GitHandler) (*
 			_, _, ok := line.ParseGit(sess.Command())
 			return ok
 		}
+		if requestType == "subsystem" {
+			return s.files != nil && sess.Subsystem() == "sftp"
+		}
 		return requestType == "shell"
 	}
-	// Övrigt är avstängt redan i biblioteket: utan SubsystemHandlers finns
-	// ingen SFTP, och utan forwarding-callbacks och RequestHandlers nekas
-	// all port forwarding. Testerna i sshd_test.go håller koll på det.
+	// Det enda undersystemet är sftp, och bara när filarkivet är
+	// påslaget. Det är inte operativsystemets sftp: klienten ser bara
+	// filarkivets areor, se line.SFTP.
+	if files != nil {
+		srv.SubsystemHandlers = map[string]ssh.SubsystemHandler{"sftp": s.sftp}
+	}
+	// Övrigt är avstängt redan i biblioteket: utan forwarding-callbacks
+	// och RequestHandlers nekas all port forwarding. Testerna i
+	// sshd_test.go håller koll på det.
 	s.ssh = srv
 	return s, nil
 }
@@ -129,6 +146,18 @@ func (s *Server) session(sess ssh.Session) {
 	}
 	s.handle(&terminal{Session: sess, pty: pty, changes: forwardWindows(sess.Context(), windowChanges)})
 	sess.Exit(0)
+}
+
+// sftp körs för en klient som har bett om undersystemet sftp.
+func (s *Server) sftp(sess ssh.Session) {
+	if sess.PublicKey() == nil {
+		sess.Exit(1)
+		return
+	}
+	sess.Exit(s.files(line.FileCall{
+		Key: sess.PublicKey(), Client: clientKey(sess.RemoteAddr()),
+		In: sess, Out: sess, Close: func() { sess.Close() }, Context: sess.Context(),
+	}))
 }
 
 func refuse(sess ssh.Session, text string) {

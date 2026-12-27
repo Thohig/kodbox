@@ -15,7 +15,7 @@ func TestUnreadEverywhereAndOnlineInChat(t *testing.T) {
 
 	tm := b.dial("x", boKey, 80, 24)
 	tm.expect("[C] Chatt")
-	tm.never("i chatten")
+	tm.never("●")
 
 	// Cia skriver: Bo ser det i sidhuvudet, var han än är.
 	if _, err := b.core.Post(cia.ID, general, "hej Bo"); err != nil {
@@ -37,7 +37,7 @@ func TestUnreadEverywhereAndOnlineInChat(t *testing.T) {
 	tm.press("c")
 	tm.expect("är du där?")
 	tm.expect("Inne: Bo")
-	tm.never("i chatten")
+	tm.never("●")
 	ct := b.dial("x", ciaKey, 80, 24)
 	ct.expect("[C] Chatt")
 	tm.expect("Inne: Bo, Cia")
@@ -49,7 +49,7 @@ func TestUnreadEverywhereAndOnlineInChat(t *testing.T) {
 	// Det lästa är läst: tillbaka i menyn finns ingen markering.
 	tm.press("\x1b")
 	tm.expect("[C] Chatt")
-	tm.never("i chatten")
+	tm.never("●")
 
 	// En borttagen rad räknas inte längre.
 	m, _ := b.core.Post(cia.ID, general, "oj fel")
@@ -57,7 +57,7 @@ func TestUnreadEverywhereAndOnlineInChat(t *testing.T) {
 	if err := b.core.DeleteMessage(b.sysop.ID, m.ID); err != nil {
 		t.Fatal(err)
 	}
-	tm.expectGone("i chatten")
+	tm.expectGone("●")
 
 	// Smalt: bara pricken och antalet, och många inne räknas i slutet.
 	for _, name := range []string{"Daniella", "Evelina", "Fredrika", "Gunilla"} {

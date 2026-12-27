@@ -28,6 +28,7 @@ type Config struct {
 	GitHub     GitHub     `toml:"github"`
 	Mail       Mail       `toml:"mail"`
 	Containers Containers `toml:"containers"`
+	Files      Files      `toml:"files"`
 
 	// SecretKeyFile är nyckelfilen för hemligheter i databasen. Tom
 	// betyder secret.key i data_dir. Skapas vid första starten.
@@ -136,6 +137,9 @@ func (c Config) validate() error {
 	if _, err := time.LoadLocation(c.Timezone); err != nil || c.Timezone == "" {
 		return fmt.Errorf("timezone %q är ingen tidszon jag känner till, prova till exempel Europe/Stockholm", c.Timezone)
 	}
+	if f := c.Files; f.MaxFileMB < 0 || f.PerAccountMB < 0 || f.TotalMB < 0 || f.Minutes < 0 {
+		return errors.New("värdena under [files] får inte vara negativa")
+	}
 	if c.RestartWaitSeconds <= 0 {
 		return errors.New("restart_wait_seconds måste vara större än 0")
 	}
@@ -217,6 +221,28 @@ func (c Containers) WithDefaults() Containers {
 	c.PerAccount, c.Total = or(c.PerAccount, 2), or(c.Total, 4)
 	return c
 }
+
+// Files är filarkivet: areor med filer som medlemmarna delar, och som
+// hämtas och skickas med sftp. Avstängt som standard. Även när det är
+// på bestämmer sysop per medlem vem som får ladda upp.
+type Files struct {
+	Enabled      bool `toml:"enabled"`
+	MaxFileMB    int  `toml:"max_file_mb"`    // 0 = 50, största fil
+	PerAccountMB int  `toml:"per_account_mb"` // 0 = 200, utrymme per konto
+	TotalMB      int  `toml:"total_mb"`       // 0 = 2000, utrymme sammanlagt
+	Approve      bool `toml:"approve"`        // nya filer i de vanliga areorna väntar på sysop
+	Minutes      int  `toml:"minutes"`        // 0 = 30, längsta tid för en sftp-anslutning
+}
+
+// WithDefaults fyller i det som inte är satt.
+func (f Files) WithDefaults() Files {
+	f.MaxFileMB, f.PerAccountMB, f.TotalMB = or(f.MaxFileMB, 50), or(f.PerAccountMB, 200), or(f.TotalMB, 2000)
+	f.Minutes = or(f.Minutes, 30)
+	return f
+}
+
+// FilesDir är där filarkivets filer ligger.
+func (c Config) FilesDir() string { return filepath.Join(c.DataDir, "files") }
 
 // Mail är e-postklienten mot medlemmarnas egna brevlådor. Avstängd som
 // standard, och även när den är på bestämmer sysop per medlem.

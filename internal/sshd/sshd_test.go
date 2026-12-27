@@ -22,6 +22,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/door"
 	"kodbox/internal/edit"
+	"kodbox/internal/files"
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -41,15 +42,16 @@ import (
 //
 //	KODBOX_TEST_SPLIT=1 go test ./internal/sshd
 type bbs struct {
-	t     *testing.T
-	addr  string
-	core  *core.Core
-	hub   *hub.Hub
-	repos *repo.Store
-	doors *door.Registry // tom om inte testet lägger dit något
-	mail  *mail.Client   // satt av tester som har en e-postserver
-	boxes *box.Runner    // satt av tester som kör containrar
-	sysop core.Account
+	t       *testing.T
+	addr    string
+	dataDir string
+	core    *core.Core
+	hub     *hub.Hub
+	repos   *repo.Store
+	doors   *door.Registry // tom om inte testet lägger dit något
+	mail    *mail.Client   // satt av tester som har en e-postserver
+	boxes   *box.Runner    // satt av tester som kör containrar
+	sysop   core.Account
 
 	// Bara i delad drift: stoppa, krascha och starta programmet bakom
 	// växeln. Efter start pekar core och hub på det nya programmet.
@@ -90,7 +92,7 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 	}
 	t.Cleanup(func() { db.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	b := &bbs{t: t, doors: door.NewRegistry()}
+	b := &bbs{t: t, doors: door.NewRegistry(), dataDir: cfg.DataDir}
 	if cfg.Mail.Enabled {
 		b.mail = &mail.Client{} // testet fyller i var e-postservern finns
 	}
@@ -109,6 +111,15 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 		}
 		docs := edit.NewRooms(cfg.DraftsDir())
 		t.Cleanup(docs.Close)
+		var archive *files.Store
+		var blobs core.Blobs
+		fl := cfg.Files.WithDefaults()
+		if fl.Enabled {
+			if archive, err = files.New(cfg.FilesDir()); err != nil {
+				t.Fatal(err)
+			}
+			blobs = archive
+		}
 		b.hub = hub.New(cfg.Limits.MaxSessions, cfg.Limits.SessionsPerAccount)
 		b.hub.WatchIdle(cfg.Limits.AwayAfter())
 		b.core = core.New(db, core.Options{
@@ -122,8 +133,12 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			GitHub:             cfg.GitHub.Enabled,
 			Mail:               cfg.Mail.Enabled,
 			Containers:         cfg.Containers.Enabled,
+			Files: core.FileLimits{Enabled: fl.Enabled, MaxFile: int64(fl.MaxFileMB) << 20,
+				PerAccount: int64(fl.PerAccountMB) << 20, Total: int64(fl.TotalMB) << 20, Approve: fl.Approve},
+			Blobs: blobs,
 		})
 		srv := line.New(cfg, b.core, b.hub, repos, docs, log)
+		srv.Files = archive
 		srv.Doors = b.doors
 		srv.Mail = b.mail
 		if c := cfg.Containers.WithDefaults(); c.Enabled {
@@ -139,6 +154,7 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 
 	var handle Handler
 	var git GitHandler
+	var sftpHandler FileHandler
 	if split {
 		// Unix-socketar har kort maxlängd på sökvägen, så den får en
 		// egen kort mapp i stället för testets långa.
@@ -167,14 +183,17 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 		b.startBackend()
 		t.Cleanup(func() { backend.Close() })
 		gw := relay.NewGateway(cfg.SocketPath(), cfg.RestartWait(), log)
-		handle, git = gw.Serve, gw.Git
+		handle, git, sftpHandler = gw.Serve, gw.Git, gw.SFTP
 	} else {
 		lines := newApp()
 		handle = func(t line.Terminal) { lines.Serve(t) }
-		git = lines.Git
+		git, sftpHandler = lines.Git, lines.SFTP
 	}
 
-	srv, err := New(cfg, log, handle, git)
+	if !cfg.Files.Enabled {
+		sftpHandler = nil
+	}
+	srv, err := New(cfg, log, handle, git, sftpHandler)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -603,7 +622,7 @@ func TestWelcomeShowsSinceLast(t *testing.T) {
 	general := chans[0].ID
 
 	tm := b.dial("x", åsaKey, 80, 24)
-	tm.expect("Inget nytt.")
+	tm.expect("nget nytt")
 	tm.press("l")
 	tm.expectHangUp()
 
@@ -612,7 +631,7 @@ func TestWelcomeShowsSinceLast(t *testing.T) {
 
 	tm = b.dial("x", åsaKey, 80, 24)
 	tm.expect("#allmänt")
-	tm.expect("2 nya rader")
+	tm.expect("2 olästa")
 	tm.expect("Någon hemma?")
 
 	// Det som kommer medan man står i menyn dyker upp direkt.
@@ -622,7 +641,7 @@ func TestWelcomeShowsSinceLast(t *testing.T) {
 	// När kanalen är läst är det inget nytt nästa gång.
 	b.core.MarkRead(åsa.ID, general, last.ID)
 	tm = b.dial("x", åsaKey, 80, 24)
-	tm.expect("Inget nytt.")
+	tm.expect("nget nytt")
 }
 
 func TestWhoIsOnlineLive(t *testing.T) {

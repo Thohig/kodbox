@@ -50,6 +50,20 @@ enabled = false
 [mail]
 enabled = false
 
+# Filarkivet: areor med filer som medlemmarna delar, och som hämtas och
+# skickas med sftp och samma nyckel som man ringer upp med. Avstängt som
+# standard. När det är på ser alla areorna och får hämta, och sysop
+# väljer vilka medlemmar som får ladda upp. Varje projekt får också en
+# egen area som bara medlemmarna ser. I delad drift måste även växeln
+# startas om när enabled ändras, eftersom det är den som tar emot sftp.
+[files]
+enabled = false
+# max_file_mb    = 50     # största fil
+# per_account_mb = 200    # utrymme per konto
+# total_mb       = 2000   # utrymme sammanlagt
+# approve        = false  # true: nya filer i de vanliga areorna väntar på sysop
+# minutes        = 30     # längsta tid för en sftp-anslutning
+
 # Köra projektens kod i isolerade containrar med Podman (utan root).
 # Avstängt som standard. När det är på väljer sysop vilka medlemmar som
 # får, och varje medlem får en egen container per projekt. Avbilden

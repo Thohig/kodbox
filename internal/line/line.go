@@ -24,6 +24,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/door"
 	"kodbox/internal/edit"
+	"kodbox/internal/files"
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -69,6 +70,7 @@ type Server struct {
 	GitHub *github.Client // satt när GitHub-kopplingen är påslagen på servern
 	Mail   *mail.Client   // satt när e-post är påslaget på servern
 	Boxes  *box.Runner    // satt när servern kör kod i containrar
+	Files  *files.Store   // satt när filarkivet är påslaget på servern
 	server *sysinfo.Reader
 
 	guestsTotal *limits.Slots // gäster på kodskärmen totalt
@@ -77,8 +79,12 @@ type Server struct {
 
 	gitPerAccount *limits.Slots // samtidiga hämtningar och pushar per konto
 	gitTotal      *limits.Slots
-	stopping      context.Context // avbryts när programmet stängs
-	stop          context.CancelFunc
+
+	filesPerAccount *limits.Slots // samtidiga sftp-anslutningar per konto
+	filesTotal      *limits.Slots
+
+	stopping context.Context // avbryts när programmet stängs
+	stop     context.CancelFunc
 
 	mu       sync.Mutex
 	sessions map[*session]struct{}
@@ -90,6 +96,7 @@ func New(cfg config.Config, c *core.Core, h *hub.Hub, repos *repo.Store, docs *e
 	stopping, stop := context.WithCancel(context.Background())
 	return &Server{
 		gitPerAccount: limits.NewSlots(2), gitTotal: limits.NewSlots(8),
+		filesPerAccount: limits.NewSlots(2), filesTotal: limits.NewSlots(8),
 		stopping: stopping, stop: stop,
 		cfg: cfg, core: c, hub: h, log: log,
 		repos: repos, server: sysinfo.NewReader(cfg.DataDir), docs: docs,
@@ -170,7 +177,7 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 
 func (s *Server) deps() ui.Deps {
 	return ui.Deps{Core: s.core, Hub: s.hub, Limits: s.cfg.Limits, CodeRate: s.codeRate,
-		Repos: s.repos, Docs: s.docs, Doors: s.Doors, GitHub: s.GitHub, Mail: s.Mail, Boxes: s.Boxes, MaxProjectBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Host: s.cfg.Host, Server: s.server.Get}
+		Repos: s.repos, Docs: s.docs, Doors: s.Doors, GitHub: s.GitHub, Mail: s.Mail, Boxes: s.Boxes, Files: s.Files, FileLimits: s.cfg.Files.WithDefaults(), MaxProjectBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Host: s.cfg.Host, Server: s.server.Get}
 }
 
 // Shutdown avslutar alla pågående sessioner, även gästernas, och väntar

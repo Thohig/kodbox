@@ -108,9 +108,14 @@ Sysop kan skapa inbjudningskoder och kanaler, stänga av och öppna konton och
 läsa loggen över vad sysopar har gjort. Att stänga av ett konto bryter dess
 pågående sessioner direkt.
 
-**Huvudmenyn** har två rutor i en bred terminal: servern (operativsystem,
+**Huvudmenyn** har tre rutor i en bred terminal. Överst står de senaste
+raderna i chatten, från alla kanaler du ser, med en prick framför dem du
+inte har läst och en rad om vilka som skriver just nu. Rutan är bara till
+för att läsa: tryck **C** för att svara, och det är först i chatten som
+raderna räknas som lästa. Under den står servern (operativsystem,
 processor, minne och ledigt på disken) och de senast tillagda funktionerna.
-I en smal terminal finns samma uppgifter under **I**. Listan över nyheter
+I en smal terminal står chatten som rader under "Sedan sist", och
+uppgifterna om servern finns under **I**. Listan över nyheter
 står i `internal/ui/info.go`; lägg till en rad där när något nytt är klart.
 
 ## Projekt
@@ -139,7 +144,8 @@ Kör servern på en annan port än 22 anger du den i adressen:
 `ssh://localhost:2222/hello-world`. Sätt `host` i konfigen så visar Kodbox
 rätt adress i projektet.
 
-Det här är det enda undantaget från "ingen exec". SSH-servern släpper igenom
+Det här är det ena av två undantag från "ingen exec"; det andra är sftp
+mot filarkivet, se nedan. SSH-servern släpper igenom
 `git-upload-pack` och `git-receive-pack` med ett projektnamn, och inget
 annat. Inte heller de körs som klienten skrev dem: Kodbox slår upp
 projektet, kontrollerar i `core` att nyckelns konto får det den ber om och
@@ -165,8 +171,11 @@ tryck **F**.
 | Funktion | Standard | |
 |---|---|---|
 | Projekt | på | |
-| GitHub | av | finns inte än, valet sparas |
-| E-post | av | finns inte än, valet sparas |
+| GitHub | av | kräver `[github]` i konfigen |
+| E-post | av | kräver `[mail]` i konfigen |
+| Doors | på | syns bara om servern har några |
+| Köra kod | av | kräver `[containers]` i konfigen |
+| Ladda upp filer | av | kräver `[files]` i konfigen; att hämta får alla |
 
 Ändringen gäller direkt, även för den som är inne, och den kontrolleras i
 `core` vid varje åtgärd och inte bara i menyn. Chatten är alltid på.
@@ -182,8 +191,9 @@ backend                     starta Kodbox bakom växeln
 sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
 invite                      skapa en inbjudningskod
 example <ägare>             skapa exempelprojektet hello-world
+archive-example <konto>     lägg exempelfiler i filarkivet
 migrate                     kör databasmigreringar och visa version
-backup [mapp eller fil]     skriv en kopia av databasen och projektens kod
+backup [mapp eller fil]     skriv en kopia av databasen, projektens kod och filarkivet
 ```
 
 ## Konfiguration
@@ -375,6 +385,72 @@ Första `go run` i en ny container tar längre tid, eftersom Go bygger
 sitt standardbibliotek till `/work`. Så här körs
 det på en Debian 13 med Podman 5.4.2.
 
+## Filarkiv (valfritt)
+
+Ett filarkiv som på en BBS: areor med filer som medlemmarna delar med
+varandra. Avstängt som standard. Slå på det med `enabled = true` under
+`[files]` i `kodbox.toml` och starta om Kodbox. I delad drift måste
+även `kodbox-gateway` startas om, och det bryter alla linjer: det är
+växeln som tar emot sftp.
+
+- **Areor.** Sysop skapar de vanliga areorna med **N** under **F** i
+  huvudmenyn. Alla ser dem. Varje projekt har dessutom en egen area som
+  bara medlemmarna ser: **A** i projektet. Sysop ser inte projektens
+  areor.
+- **Hämta och skicka** gör man med sftp eller scp, mot samma adress och
+  med samma nyckel som man ringer upp med:
+
+  ```sh
+  sftp kodbox.example.org
+  sftp> ls
+  sftp> get /verktyg/fil.zip
+  sftp> put minfil.zip /verktyg/
+  scp kodbox.example.org:/projekt/hello-world/bygge.tar .
+  ```
+
+  Kör servern på en annan port än 22: `sftp -P 2222 localhost`.
+- **Vem får vad.** Alla får hämta. Att ladda upp slår sysop på per
+  konto (S, K, välj konto, F, *Ladda upp filer*). I ett projekts area
+  krävs dessutom skrivrätt i projektet.
+- **I programmet** bläddrar man bland areor och filer, läser textfiler
+  direkt (**L**), söker på namn och beskrivning (**/**) och ser vad som
+  kommit sedan sist (**S**). Den som laddade upp en fil skriver dess
+  beskrivning (**B**) och kan ta bort den (**T**). Det kan också sysop
+  i de vanliga areorna och projektets ägare i projektets.
+- **Nya filer** ger en rad i kanalen: projektets kanal för projektets
+  area, annars den första vanliga kanalen. De syns också under "Sedan
+  sist" på huvudmenyn.
+- **Gränser** (standardvärden, ändras under `[files]`): 50 MB per fil,
+  200 MB per konto och 2 GB sammanlagt. Högst två sftp-anslutningar åt
+  gången per konto, och 30 minuter per anslutning.
+- **Godkännande.** Med `approve = true` väntar nya filer i de vanliga
+  areorna tills sysop har godkänt dem (**G** på filen). Tills dess ser
+  bara uppladdaren och sysop dem. Projektens areor berörs inte.
+- **En fil skrivs inte över.** Ta bort den gamla först. En överföring
+  som bryts blir ingen fil.
+- **SHA-256-summan** räknas när filen tas emot och visas på filen, så
+  att den som hämtar kan kontrollera den.
+- **Till containern.** En fil i projektets area kan kopieras in i `/work`
+  i den egna containern för projektet: **C** på filen, när containern är
+  igång.
+
+Sftp är här inte operativsystemets. Klienten ser ett träd som bara
+finns i Kodbox: en mapp per area, och under `projekt` en mapp per
+projekt man är med i. Det går inte att nå serverns filer, skapa mappar,
+byta namn eller ändra rättigheter. Varje sak klienten ber om
+kontrolleras i `core` med kontot som det ser ut just då, så ett avstängt
+konto eller en borttagen medlem tappar åtkomsten direkt. Innehållet
+ligger i `files/` i datamappen under slumpade namn.
+
+**Kopierar man filer till servern får man tänka på vad man delar.**
+Kodbox granskar inte innehållet. Ladda bara upp sådant ni har rätt att
+sprida.
+
+**Exempelfiler.** `kodbox archive-example <konto>` lägger åtta filer i
+areorna `texter` och `nostalgi`: en välkomsttext, ett brev från sysop,
+en `FILE_ID.DIZ`, en välkomstskärm i ANSI-färger och lite annat. Kontot
+står som uppladdare. Kommandot går att köra flera gånger.
+
 ## Doors
 
 En door är ett program som får sessionens terminal en stund och lämnar
@@ -390,13 +466,16 @@ har funktionen Doors.
 
 skriver två filer i `backup/`: en konsistent kopia av databasen
 (`kodbox-ÅÅÅÅMMDD-TTMMSS.db`) och projektens kod
-(`kodbox-ÅÅÅÅMMDD-TTMMSS-projects.tar.gz`). Det går bra medan servern kör.
+(`kodbox-ÅÅÅÅMMDD-TTMMSS-projects.tar.gz`). Är filarkivet påslaget
+skrivs också dess filer (`kodbox-ÅÅÅÅMMDD-TTMMSS-files.tar.gz`). Det går
+bra medan servern kör.
 Anger du en mapp, `./kodbox backup /var/backups/kodbox/`, hamnar filerna där,
 och Kodbox egna backuper i mappen som är äldre än `backup_keep_days`
 (14 dagar) tas bort. Andra filer i mappen rörs inte.
 
 Återställ genom att stoppa servern, lägga databaskopian som `data/kodbox.db`
 och packa upp koden: `tar xzf kodbox-...-projects.tar.gz -C data`.
+Filarkivets filer packas upp på samma sätt: `tar xzf kodbox-...-files.tar.gz -C data`.
 
 På en server gör `deploy/kodbox-backup.service` och
 `deploy/kodbox-backup.timer` det här varje natt:
@@ -451,12 +530,13 @@ internal/
   store/           SQLite, migreringar, backup
   core/            reglerna: konton, nycklar, koder, roller, chatt, projekt, logg
   repo/            projektens Git-arkiv: skapa, läsa filer, historik och diff
+  files/           filarkivets innehåll på disk
   sysinfo/         serverns operativsystem, processor, minne och disk
   hub/             vilka som är inne, utskick till sessionerna
   limits/          spärrar per IP-adress, konto och tid
   sanitize/        rensar styrkoder ur text från användare
-  sshd/            SSH-servern: släpper bara in en terminal
-  line/            kör Kodbox för en uppringd terminal, och git för en git-klient
+  sshd/            SSH-servern: släpper in en terminal, git mot ett projekt och sftp mot filarkivet
+  line/            kör Kodbox för en uppringd terminal, git för en git-klient och sftp mot filarkivet
   relay/           växeln och programmet bakom, för uppdatering utan avbrott
   ui/              gränssnittet, en fil per skärm
 ```
@@ -548,7 +628,7 @@ att veta:
   samma sätt.
 - **Kraschar programmet** hålls linjerna också, och systemd startar det
   igen. Då vet ingen var sessionerna stod, så alla hamnar i huvudmenyn.
-- **En pågående `git clone` eller `git push` avbryts** och får göras om.
+- **En pågående `git clone`, `git push` eller sftp-överföring avbryts** och får göras om.
   Där hålls ingen linje.
 - **Gränser i minnet börjar om**, till exempel antal chattrader per tidsenhet.
 - **Växeln själv går inte att uppdatera utan avbrott.**

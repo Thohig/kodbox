@@ -80,6 +80,9 @@ type Options struct {
 	GitHub     bool // GitHub-kopplingen är påslagen på servern
 	Mail       bool // e-postklienten är påslagen på servern
 	Containers bool // servern kör projektens kod i containrar
+
+	Files FileLimits // filarkivet; avstängt om inte Enabled är satt
+	Blobs Blobs      // nil = inget innehåll tas bort från disk (tester)
 }
 
 type Core struct {
@@ -100,6 +103,9 @@ func New(db *sql.DB, opts Options) *Core {
 	}
 	if opts.ProjectsPerAccount == 0 {
 		opts.ProjectsPerAccount = 10
+	}
+	if opts.Blobs == nil {
+		opts.Blobs = nopBlobs{}
 	}
 	if opts.MembersPerProject == 0 {
 		opts.MembersPerProject = 20

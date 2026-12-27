@@ -121,27 +121,43 @@ func (g *Gateway) connect(t line.Terminal, input <-chan []byte, size *line.Windo
 // Här hålls ingen linje: startas programmet om mitt i en hämtning eller
 // push avbryts den, och klienten får försöka igen.
 func (g *Gateway) Git(call line.GitCall) int {
-	conn, err := net.DialTimeout("unix", g.socket, time.Second)
-	if err != nil {
-		fmt.Fprintln(call.Stderr, "Kodbox: uppdateras just nu. Försök igen om en stund.")
-		return 1
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(call.Context, func() { conn.Close() })
-	defer stop()
-
-	payload, err := json.Marshal(hello{
+	return g.streams(call.Context, hello{
 		Key:    strings.TrimSpace(string(ssh.MarshalAuthorizedKey(call.Key))),
 		Client: call.Client,
 		Git:    &gitHello{Service: call.Service, Project: call.Project},
-	})
+	}, call.Stdin, call.Stdout, call.Stderr)
+}
+
+// SFTP kopplar en sftp-klient till programmet bakom och ger slutkoden.
+// Som för git hålls ingen linje över en omstart.
+func (g *Gateway) SFTP(call line.FileCall) int {
+	return g.streams(call.Context, hello{
+		Key:    strings.TrimSpace(string(ssh.MarshalAuthorizedKey(call.Key))),
+		Client: call.Client,
+		SFTP:   true,
+	}, call.In, call.Out, io.Discard)
+}
+
+// streams för över en klients strömmar till programmet bakom tills det
+// säger att det är klart.
+func (g *Gateway) streams(ctx context.Context, who hello, stdin io.Reader, stdout, stderr io.Writer) int {
+	conn, err := net.DialTimeout("unix", g.socket, time.Second)
+	if err != nil {
+		fmt.Fprintln(stderr, "Kodbox: uppdateras just nu. Försök igen om en stund.")
+		return 1
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+
+	payload, err := json.Marshal(who)
 	if err != nil || writeFrame(conn, frameHello, payload) != nil {
 		return 1
 	}
 	go func() {
 		buf := make([]byte, maxFrame/2)
 		for {
-			n, err := call.Stdin.Read(buf)
+			n, err := stdin.Read(buf)
 			if n > 0 && writeFrame(conn, frameData, buf[:n]) != nil {
 				return
 			}
@@ -155,14 +171,14 @@ func (g *Gateway) Git(call line.GitCall) int {
 		kind, payload, err := readFrame(conn)
 		switch {
 		case err != nil:
-			fmt.Fprintln(call.Stderr, "Kodbox: avbrutet. Försök igen om en stund.")
+			fmt.Fprintln(stderr, "Kodbox: avbrutet. Försök igen om en stund.")
 			return 1
 		case kind == frameData:
-			if _, err := call.Stdout.Write(payload); err != nil {
+			if _, err := stdout.Write(payload); err != nil {
 				return 1
 			}
 		case kind == frameErr:
-			call.Stderr.Write(payload)
+			stderr.Write(payload)
 		case kind == frameExit:
 			if len(payload) == 1 {
 				return int(payload[0])

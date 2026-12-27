@@ -17,6 +17,8 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Chattruta på menyn", "Huvudmenyn visar de senaste raderna i chatten i en ruta, med vilka som skriver just nu. Tryck C för att svara. I en smal terminal står det som förut under Sedan sist."},
+	{"2026-12-27", "Filarkiv", "Areor med filer som alla delar, och en egen area per projekt. Hämta och skicka med sftp och samma nyckel som du ringer upp med. Sysop slår på uppladdning per medlem. Tryck F i huvudmenyn eller A i ett projekt."},
 	{"2026-12-27", "Borta-markering", "Den som inte har rört tangentbordet på en stund visas som borta, i chatten och under Vilka är inne. Skriv /borta lunch i chatten för att säga det själv. Första tangenten tar dig tillbaka."},
 	{"2026-12-27", "Olästa syns överallt", "Uppe till höger står det när någon har skrivit i chatten, var du än är. I chatten ser du vilka som är inne just nu."},
 	{"2026-12-27", "Provkör med ett tryck", "Kör projektets kommando, till exempel testerna, i en engångscontainer. Resultatet visas i projektets kanal för alla medlemmar. Ägaren väljer kommandot. Tryck P i ett projekt."},

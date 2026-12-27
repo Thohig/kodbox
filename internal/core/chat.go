@@ -362,3 +362,50 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 	}
 	return news, nil
 }
+
+// RecentMessage är en chattrad med kanalens namn, för rutan på
+// huvudmenyn.
+type RecentMessage struct {
+	Message
+	Channel string
+	Unread  bool // skriven av någon annan efter att aktören senast läste kanalen
+}
+
+// RecentMessages ger de senaste raderna i alla kanaler aktören ser,
+// äldst först. Borttagna rader är inte med.
+func (c *Core) RecentMessages(actorID int64, limit int) ([]RecentMessage, error) {
+	if _, err := c.active(c.db, actorID); err != nil {
+		return nil, err
+	}
+	projects, err := c.enabled(c.db, actorID, FeatureProjects)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.db.Query(`
+		SELECT m.id, m.channel_id, m.account_id, a.name, m.body, m.created_at, c.name,
+		       m.id > COALESCE(r.last_read_id, 0) AND m.account_id <> ?1
+		FROM messages m
+		JOIN accounts a ON a.id = m.account_id
+		JOIN channels c ON c.id = m.channel_id
+		LEFT JOIN read_markers r ON r.channel_id = c.id AND r.account_id = ?1
+		WHERE m.deleted_at IS NULL AND `+visibleChannels+`
+		ORDER BY m.id DESC LIMIT ?3`, actorID, projects, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []RecentMessage
+	for rows.Next() {
+		var m RecentMessage
+		var at int64
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AccountID, &m.Author, &m.Body, &at, &m.Channel, &m.Unread); err != nil {
+			return nil, err
+		}
+		m.At = time.Unix(at, 0)
+		list = append(list, m)
+	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+	return list, rows.Err()
+}

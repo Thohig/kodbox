@@ -114,6 +114,16 @@ func (b *Backend) serve(conn net.Conn) {
 		return
 	}
 
+	if term.hello.SFTP {
+		exit := b.lines.SFTP(line.FileCall{
+			Key: term.key, Client: term.hello.Client,
+			In: term.input, Out: term, Close: term.stop, Context: term.ctx,
+		})
+		conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		term.send(frameExit, []byte{byte(min(exit, 255))})
+		return
+	}
+
 	restarting, position := b.lines.Serve(term)
 
 	// Hinner inte växeln ta emot beskedet stängs anslutningen ändå.

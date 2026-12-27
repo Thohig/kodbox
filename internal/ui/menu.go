@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,12 +23,15 @@ type menuItem struct {
 	// feature: visas bara för den som har funktionen påslagen. Även det
 	// kontrollerar core vid varje åtgärd.
 	feature core.Feature
+
+	archive bool // visas bara när filarkivet är påslaget på servern
 }
 
 func menuItems() []menuItem {
 	return []menuItem{
 		{key: "c", label: "Chatt", open: func(e *env) tea.Cmd { return goTo(newChat) }},
 		{key: "p", label: "Projekt", open: func(e *env) tea.Cmd { return goTo(newProjects) }, feature: core.FeatureProjects},
+		{key: "f", label: "Filarkiv", open: func(e *env) tea.Cmd { return goTo(newArchive) }, archive: true},
 		{key: "e", label: "Post", open: func(e *env) tea.Cmd { return goTo(newMail) }, feature: core.FeatureMail},
 		{key: "d", label: "Doors", open: func(e *env) tea.Cmd { return goTo(newDoors) }, feature: core.FeatureDoors},
 		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho) }},
@@ -43,10 +47,30 @@ type menu struct {
 	env      *env
 	news     []core.News
 	projects []core.ProjectNews
-	shown    []menuItem // menyvalen som gäller för kontot just nu
-	online   int
-	message  string
+	files    []core.File // nya filer i filarkivet
+
+	// Chattrutan: de senaste raderna i kanalerna man ser, och vilka som
+	// skriver just nu.
+	chat    []core.RecentMessage
+	typing  map[int64]typist
+	shown   []menuItem // menyvalen som gäller för kontot just nu
+	online  int
+	message string
 }
+
+// typist är någon som skriver i chatten just nu.
+type typist struct {
+	name string
+	at   time.Time
+}
+
+// chatBoxRows är hur många rader chattrutan visar som mest, och
+// typingFor hur länge någon räknas som skrivande efter sitt senaste
+// tecken.
+const (
+	chatBoxRows = 8
+	typingFor   = 8 * time.Second
+)
 
 type menuTick struct{ owner *menu }
 
@@ -56,7 +80,7 @@ func (m *menu) init() tea.Cmd {
 }
 
 func newMenu(e *env) *menu {
-	m := &menu{env: e}
+	m := &menu{env: e, typing: map[int64]typist{}}
 	m.reload()
 	return m
 }
@@ -73,12 +97,23 @@ func (m *menu) reload() tea.Cmd {
 	if err == nil {
 		m.projects, err = e.deps.Core.ProjectsSinceLast(e.account.ID, 1)
 	}
+	m.chat = nil
+	if err == nil {
+		m.chat, _ = e.deps.Core.RecentMessages(e.account.ID, chatBoxRows)
+	}
+	m.files = nil
+	if err == nil && e.deps.Files != nil {
+		m.files, _ = e.deps.Core.NewFiles(e.account.ID, 100)
+	}
 	m.shown = m.shown[:0]
 	for _, item := range menuItems() {
 		if item.sysop && !e.account.IsSysop() {
 			continue
 		}
 		if item.feature != "" && !e.deps.Core.Can(e.account.ID, item.feature) {
+			continue
+		}
+		if item.archive && (e.deps.Files == nil || !e.deps.Core.FilesEnabled()) {
 			continue
 		}
 		if item.feature == core.FeatureMail && (e.deps.Mail == nil || e.deps.Core.MailEnabled(e.account.ID) != nil) {
@@ -108,6 +143,13 @@ func (m *menu) update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hub.Posted, hub.Deleted, hub.PresenceChanged, hub.ChannelsChanged, hub.AccountChanged, hub.ProjectActivity:
 		return m, m.reload()
+	case hub.Drafting:
+		if msg.Text == "" {
+			delete(m.typing, msg.Session)
+		} else {
+			m.typing[msg.Session] = typist{msg.Name, time.Now()}
+		}
+		return m, nil
 	case menuTick:
 		if msg.owner == m {
 			return m, m.init()
@@ -150,9 +192,17 @@ func (m *menu) view() string {
 		menuText += "\n\n" + styleError.Render(m.message)
 	}
 
+	// I en bred terminal visas chatten i en ruta. Då står bara det som
+	// inte är chatt under "Sedan sist".
+	if !e.narrow() {
+		if out, ok := m.viewWithChat(greeting, menuText); ok {
+			return out
+		}
+	}
+
 	// Logotypen och menyn har fast höjd. "Sedan sist" får det som blir
 	// över, och den stora logotypen används bara om den får plats.
-	news := m.newsLines()
+	news := m.newsLines(true)
 	logo := banner(e.width, true)
 	fixed := lipgloss.Height(greeting) + lipgloss.Height(menuText) + 4 // tomrader och rubriken "Sedan sist"
 	if lipgloss.Height(logo)+fixed+min(len(news), 4) > e.bodyHeight() {
@@ -167,14 +217,90 @@ func (m *menu) view() string {
 		styleTitle.Render("Sedan sist") + "\n" + strings.Join(news, "\n") + "\n\n" + menuText
 }
 
+// viewWithChat är huvudmenyn med chattrutan. Ryms inte rutan med minst
+// en rad är svaret falskt, och den vanliga menyn visas.
+func (m *menu) viewWithChat(greeting, menuText string) (string, bool) {
+	e := m.env
+	other := ""
+	if news := m.newsLines(false); len(news) > 0 {
+		other = styleTitle.Render("Sedan sist") + "\n" + strings.Join(news, "\n") + "\n\n"
+	}
+	// Rubrik, hälsning, ruta och meny, med en tomrad mellan varje.
+	fixed := lipgloss.Height(greeting) + lipgloss.Height(menuText) + strings.Count(other, "\n") + 3 + 2
+	lines := m.chatLines()
+	logo := banner(e.width, true)
+	room := e.bodyHeight() - lipgloss.Height(logo) - fixed
+	if room < min(len(lines), 4) {
+		logo = banner(e.width, false)
+		room = e.bodyHeight() - lipgloss.Height(logo) - fixed
+	}
+	if room < 1 {
+		return "", false
+	}
+	if len(lines) > room {
+		lines = lines[len(lines)-room:] // de senaste står kvar
+	}
+	title := "Sedan sist i chatten"
+	switch {
+	case e.unread == 0:
+		title += " · inget nytt"
+	case e.unread == 1:
+		title += " · 1 oläst"
+	default:
+		title += fmt.Sprintf(" · %d olästa", e.unread)
+	}
+	return logo + "\n\n" + greeting + "\n\n" + box(title, lines, e.width) + "\n\n" + other + menuText, true
+}
+
+// chatLines är chattrutans rader: de senaste raderna i kanalerna, och
+// sist vilka som skriver just nu.
+func (m *menu) chatLines() []string {
+	var lines []string
+	for _, msg := range m.chat {
+		dot := "  "
+		if msg.Unread {
+			dot = styleGood.Render("● ")
+		}
+		lines = append(lines, dot+styleDim.Render(clock(msg.At))+" "+styleAccent.Render("#"+msg.Channel)+" "+styleBold.Render(msg.Author)+": "+msg.Body)
+	}
+	if len(lines) == 0 {
+		lines = append(lines, styleDim.Render("  Här är det tyst. Tryck C och skriv något."))
+	}
+	var names []string
+	for session, t := range m.typing {
+		if time.Since(t.at) > typingFor {
+			delete(m.typing, session)
+			continue
+		}
+		if !slices.Contains(names, t.name) {
+			names = append(names, t.name)
+		}
+	}
+	if len(names) > 0 {
+		slices.Sort(names)
+		lines = append(lines, styleDim.Render("  "+strings.Join(names, ", ")+" skriver ..."))
+	}
+	return lines
+}
+
 // newsLines är "Sedan sist" som färdiga rader: per kanal antalet nya
 // rader och de senaste av dem.
-func (m *menu) newsLines() []string {
-	if len(m.news) == 0 && len(m.projects) == 0 {
+//
+// Med chat falskt är kanalerna inte med, för då visas de i chattrutan,
+// och det blir inga rader alls om inget annat är nytt.
+func (m *menu) newsLines(chat bool) []string {
+	channels := m.news
+	if !chat {
+		channels = nil
+	}
+	if len(channels) == 0 && len(m.projects) == 0 && len(m.files) == 0 {
+		if !chat {
+			return nil
+		}
 		return []string{styleDim.Render("  Inget nytt.")}
 	}
 	var lines []string
-	for _, n := range m.news {
+	for _, n := range channels {
 		count := "nya rader"
 		if n.Unread == 1 {
 			count = "ny rad"
@@ -193,6 +319,15 @@ func (m *menu) newsLines() []string {
 		for _, ev := range n.Latest {
 			lines = append(lines, "    "+eventLine(ev))
 		}
+	}
+	if n := len(m.files); n > 0 {
+		count := "nya filer"
+		if n == 1 {
+			count = "ny fil"
+		}
+		lines = append(lines, fmt.Sprintf("  %s  %s", styleAccent.Render("Filarkivet"), styleGood.Render(fmt.Sprintf("%d %s", n, count))))
+		f := m.files[0]
+		lines = append(lines, "    "+styleDim.Render(clock(f.At))+" "+styleBold.Render(f.Uploader)+": "+strings.TrimPrefix(f.Path(), "/"))
 	}
 	return lines
 }

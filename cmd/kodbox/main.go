@@ -19,6 +19,7 @@ import (
 	"kodbox/internal/config"
 	"kodbox/internal/core"
 	"kodbox/internal/edit"
+	"kodbox/internal/files"
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -40,8 +41,9 @@ Kommandon:
   sysop <namn> <nyckelfil>    skapa ett sysop-konto med en publik SSH-nyckel
   invite                      skapa en inbjudningskod
   example <ägare>             skapa exempelprojektet hello-world
+  archive-example <konto>     lägg exempelfiler i filarkivet
   migrate                     kör databasmigreringar och visa version
-  backup [mapp eller fil]     skriv en kopia av databasen och projektens kod
+  backup [mapp eller fil]     skriv en kopia av databasen, projektens kod och filarkivet
 `
 
 func main() {
@@ -92,6 +94,17 @@ func run(configPath string, args []string) error {
 		l := cfg.Limits
 		withRepos := core.New(db, core.Options{Repos: repos, ProjectsPerAccount: l.ProjectsPerAccount, MembersPerProject: l.ProjectMembers})
 		return cmdExample(cfg, withRepos, repos, args[1:])
+	case "archive-example":
+		fl := cfg.Files.WithDefaults()
+		if !fl.Enabled {
+			return fmt.Errorf("filarkivet är inte påslaget: sätt enabled = true under [files] i konfigen")
+		}
+		archive, err := files.New(cfg.FilesDir())
+		if err != nil {
+			return err
+		}
+		withFiles := core.New(db, core.Options{Files: core.FileLimits{Enabled: true}, Blobs: archive})
+		return cmdArchiveExample(cfg, withFiles, archive, args[1:])
 	case "sysop":
 		return cmdSysop(app, args[1:])
 	case "invite":
@@ -143,6 +156,13 @@ func cmdBackup(cfg config.Config, db *sql.DB, args []string) error {
 		return err
 	}
 	fmt.Println("Projektens kod skriven till", codeFile)
+	if cfg.Files.Enabled {
+		archiveFile := strings.TrimSuffix(codeFile, "-projects.tar.gz") + "-files.tar.gz"
+		if err := store.ArchiveDir(cfg.FilesDir(), archiveFile); err != nil {
+			return err
+		}
+		fmt.Println("Filarkivets filer skrivna till", archiveFile)
+	}
 	if len(args) == 0 || dbFile != args[0] {
 		if keep := cfg.BackupKeepDays; keep > 0 {
 			n, err := store.Prune(dir, time.Duration(keep)*24*time.Hour, now)
@@ -198,6 +218,18 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		return nil, fmt.Errorf("nyckelfilen för hemligheter: %w", err)
 	}
 	docs := edit.NewRooms(cfg.DraftsDir())
+	var archive *files.Store
+	var blobs core.Blobs
+	fl := cfg.Files.WithDefaults()
+	if fl.Enabled {
+		if archive, err = files.New(cfg.FilesDir()); err == nil {
+			err = archive.Sweep()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("filarkivet: %w", err)
+		}
+		blobs = archive
+	}
 	h := hub.New(l.MaxSessions, l.SessionsPerAccount)
 	h.WatchIdle(l.AwayAfter())
 	app := core.New(db, core.Options{
@@ -211,8 +243,12 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		GitHub:             cfg.GitHub.Enabled,
 		Mail:               cfg.Mail.Enabled,
 		Containers:         cfg.Containers.Enabled,
+		Files: core.FileLimits{Enabled: fl.Enabled, MaxFile: int64(fl.MaxFileMB) << 20,
+			PerAccount: int64(fl.PerAccountMB) << 20, Total: int64(fl.TotalMB) << 20, Approve: fl.Approve},
+		Blobs: blobs,
 	})
 	srv := line.New(cfg, app, h, repos, docs, log)
+	srv.Files = archive
 	srv.Doors = doors()
 	if cfg.Containers.Enabled {
 		srv.Boxes = newBoxes(cfg.Containers)
@@ -224,6 +260,15 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
 	}
 	return srv, nil
+}
+
+// fileHandler ger det som tar emot sftp, eller nil om filarkivet är
+// avstängt. Då erbjuder SSH-servern ingen sftp alls.
+func fileHandler(cfg config.Config, handle sshd.FileHandler) sshd.FileHandler {
+	if !cfg.Files.Enabled {
+		return nil
+	}
+	return handle
 }
 
 // onSignal kör stop vid Ctrl+C eller SIGTERM, med fem sekunder på sig.
@@ -256,7 +301,7 @@ func cmdServe(cfg config.Config, db *sql.DB) error {
 			fmt.Fprintln(t, line.RestartNotice)
 			fmt.Fprintln(t, "NO CARRIER")
 		}
-	}, lines.Git)
+	}, lines.Git, fileHandler(cfg, lines.SFTP))
 	if err != nil {
 		return err
 	}
@@ -298,7 +343,7 @@ func cmdBackend(cfg config.Config, db *sql.DB) error {
 func cmdGateway(cfg config.Config) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	gateway := relay.NewGateway(cfg.SocketPath(), cfg.RestartWait(), log)
-	srv, err := sshd.New(cfg, log, gateway.Serve, gateway.Git)
+	srv, err := sshd.New(cfg, log, gateway.Serve, gateway.Git, fileHandler(cfg, gateway.SFTP))
 	if err != nil {
 		return err
 	}
