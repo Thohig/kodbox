@@ -234,8 +234,12 @@ func (h *fileHandler) Fileread(r *sftp.Request) (io.ReaderAt, error) {
 	return file, nil
 }
 
-// Filewrite tar emot en ny fil. Den syns först när klienten har stängt
-// den utan fel. En fil kan inte skrivas över: den får tas bort först.
+// Filewrite tar emot en fil. Den syns först när klienten har stängt den
+// utan fel, och fram till dess ligger en fil som ska ersättas kvar.
+//
+// En fil som finns skrivs bara om från början. Vill klienten fortsätta i
+// den eller ändra en bit blir svaret nej, för resten av innehållet skulle
+// gå förlorat.
 func (h *fileHandler) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 	p, err := h.resolve(r.Filepath)
 	if err != nil {
@@ -244,7 +248,9 @@ func (h *fileHandler) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 	if p.file == "" {
 		return nil, fxError{"Kodbox: lägg filen i en area, till exempel put fil.zip /verktyg/", sftp.ErrSSHFxPermissionDenied}
 	}
-	room, err := h.s.core.UploadRoom(h.account.ID, p.area.ID, p.file)
+	flags := r.Pflags()
+	replace := flags.Trunc && !flags.Excl && !flags.Append
+	room, err := h.s.core.UploadRoom(h.account.ID, p.area.ID, p.file, replace)
 	if err != nil {
 		return nil, fx(err)
 	}
@@ -253,15 +259,16 @@ func (h *fileHandler) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 		h.s.log.Error("sftp: börja uppladdning", "fel", err)
 		return nil, fxError{"Kodbox: tekniskt fel", sftp.ErrSSHFxFailure}
 	}
-	return &incoming{h: h, upload: upload, areaID: p.area.ID, name: p.file}, nil
+	return &incoming{h: h, upload: upload, areaID: p.area.ID, name: p.file, replace: replace}, nil
 }
 
 // incoming är en fil på väg in.
 type incoming struct {
-	h      *fileHandler
-	upload *files.Upload
-	areaID int64
-	name   string
+	h       *fileHandler
+	upload  *files.Upload
+	areaID  int64
+	name    string
+	replace bool // får ersätta en fil som finns
 
 	mu     sync.Mutex
 	failed bool
@@ -295,7 +302,7 @@ func (in *incoming) Close() error {
 	if err != nil {
 		return fx(err)
 	}
-	f, err := s.core.AddFile(in.h.account.ID, in.areaID, in.name, blob, size, sum)
+	f, err := s.core.AddFile(in.h.account.ID, in.areaID, in.name, blob, size, sum, in.replace)
 	if err != nil {
 		s.Files.Delete(blob)
 		return fx(err)
@@ -305,7 +312,7 @@ func (in *incoming) Close() error {
 }
 
 // Filecmd tar hand om det som ändrar något utan att föra över en fil.
-// Det enda som går är att ta bort en fil. Rättigheter och tider på
+// Det som går är att ta bort en fil och byta namn på den. Rättigheter och tider på
 // filerna finns inte, så att sätta dem godtas utan att något händer:
 // annars misslyckas scp efter en lyckad överföring.
 func (h *fileHandler) Filecmd(r *sftp.Request) error {
@@ -326,8 +333,40 @@ func (h *fileHandler) Filecmd(r *sftp.Request) error {
 			err = c.DeleteFile(id, f.ID)
 		}
 		return fx(err)
+	case "Rename":
+		return h.rename(r, false)
 	}
 	return errUnsupported
+}
+
+// PosixRename är namnbytet som får ersätta en fil som finns. Så gör
+// klienter som först skickar filen under ett tillfälligt namn.
+func (h *fileHandler) PosixRename(r *sftp.Request) error { return h.rename(r, true) }
+
+func (h *fileHandler) rename(r *sftp.Request, replace bool) error {
+	from, err := h.resolve(r.Filepath)
+	if err != nil {
+		return err
+	}
+	to, err := h.resolve(r.Target)
+	if err != nil {
+		return err
+	}
+	if from.file == "" || to.file == "" {
+		return errUnsupported
+	}
+	if from.area.ID != to.area.ID {
+		return fxError{"Kodbox: det går inte att flytta filer mellan areor. Kopiera filen och ta bort den gamla", sftp.ErrSSHFxOpUnsupported}
+	}
+	c, id := h.s.core, h.account.ID
+	f, err := c.FileByName(id, from.area.ID, from.file)
+	if err == nil {
+		_, err = c.RenameFile(id, f.ID, to.file, replace)
+	}
+	if err == nil {
+		h.s.log.Info("sftp: bytte namn", "konto", h.account.Name, "fil", f.Path(), "till", to.file)
+	}
+	return fx(err)
 }
 
 // listing är en färdig lista med mappar eller filer.

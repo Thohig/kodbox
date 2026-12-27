@@ -92,6 +92,7 @@ type Client struct {
 	away       bool      // har själv sagt sig vara borta
 	awaySince  time.Time
 	awayReason string
+	doing      string // vad sessionen gör, så som det visas för andra
 }
 
 // Done stängs när sessionen ska brytas. Reason säger varför.
@@ -176,6 +177,10 @@ type Presence struct {
 	Away      bool
 	AwaySince time.Time
 	Reason    string // den orsak användaren gav, om någon
+
+	// Doing är vad kontot gör: det som sessionen med den senaste
+	// tangenttryckningen gör. Tomt för den som är borta.
+	Doing string
 }
 
 // WatchIdle gör att en session som inte har fått en tangenttryckning på
@@ -233,6 +238,20 @@ func (h *Hub) SetAway(c *Client, reason string) {
 	}
 }
 
+// SetDoing antecknar vad sessionen gör. De andra får veta det bara när
+// det har ändrats.
+func (h *Hub) SetDoing(c *Client, doing string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c.doing == doing {
+		return
+	}
+	c.doing = doing
+	if _, ok := h.clients[c]; ok {
+		h.broadcastLocked(PresenceChanged{})
+	}
+}
+
 // IsAway säger om sessionen är borta just nu.
 func (h *Hub) IsAway(c *Client) bool {
 	h.mu.Lock()
@@ -244,6 +263,7 @@ func (h *Hub) IsAway(c *Client) bool {
 func (h *Hub) Online() []Presence {
 	h.mu.Lock()
 	byAccount := map[int64]*Presence{}
+	latest := map[int64]time.Time{} // senaste tangenten i sessionen som gav Doing
 	for c := range h.clients {
 		p := byAccount[c.AccountID]
 		if p == nil {
@@ -267,6 +287,9 @@ func (h *Hub) Online() []Presence {
 			}
 		default:
 			p.Away = false
+			if last, ok := latest[c.AccountID]; !ok || c.active.After(last) {
+				latest[c.AccountID], p.Doing = c.active, c.doing
+			}
 		}
 		if c.Since.Before(p.Since) {
 			p.Since = c.Since

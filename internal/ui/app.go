@@ -180,7 +180,9 @@ func New(deps Deps, conn Conn) App {
 	}
 	e.account, e.client = *conn.Account, conn.Client
 	e.countUnread()
-	return App{env: e, screen: resume(e, conn.Resume)}
+	a := App{env: e, screen: resume(e, conn.Resume)}
+	a.tell()
+	return a
 }
 
 // resume öppnar skärmen sessionen stod på före en omstart. Platsen är
@@ -276,6 +278,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.Close()
 		a.env.countUnread() // den gamla skärmen kan ha sparat läsmärken
 		a.screen = msg.open(a.env)
+		a.tell()
 		if s, ok := a.screen.(interface{ init() tea.Cmd }); ok {
 			return a, s.init()
 		}

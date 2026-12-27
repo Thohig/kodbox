@@ -50,7 +50,11 @@ func (w *who) view() string {
 		if p.AccountID == w.env.account.ID {
 			name = styleAccent.Render(p.Name) + styleDim.Render(" (du)")
 		}
-		line := "  " + name + styleDim.Render("  sedan "+clock(p.Since))
+		line := "  " + name
+		if p.Doing != "" && p.AccountID != w.env.account.ID {
+			line += "  " + p.Doing
+		}
+		line += styleDim.Render("  sedan " + clock(p.Since))
 		if p.Sessions > 1 {
 			line += styleDim.Render(fmt.Sprintf(", %d enheter", p.Sessions))
 		}

@@ -226,3 +226,44 @@ func TestAudienceLimitsWhoHears(t *testing.T) {
 		t.Fatal("en tom lista ska inte nå någon")
 	}
 }
+
+// TestDoing: de andra får veta vad kontot gör, från sessionen som
+// användes senast, och bara när det ändras.
+func TestDoing(t *testing.T) {
+	h := New(10, 5)
+	first, second, other := join(t, h, åsa, "a1"), join(t, h, åsa, "a2"), join(t, h, bo, "b1")
+	h.SetDoing(first, "kodar")
+	h.SetDoing(second, "chattar")
+	now := time.Now()
+	h.mu.Lock()
+	first.active, second.active = now.Add(-time.Minute), now
+	h.mu.Unlock()
+	doing := func() string { return h.Online()[0].Doing }
+	if got := doing(); got != "chattar" {
+		t.Fatalf("Åsa: %q", got)
+	}
+	h.mu.Lock()
+	first.active = now.Add(time.Minute)
+	h.mu.Unlock()
+	if got := doing(); got != "kodar" {
+		t.Fatalf("efter en tangent i den första: %q", got)
+	}
+	// Den som är borta gör inget, men kontots andra session räknas.
+	h.SetAway(first, "")
+	if got := doing(); got != "chattar" {
+		t.Fatalf("den ena borta: %q", got)
+	}
+	h.SetAway(second, "")
+	if got := doing(); got != "" {
+		t.Fatalf("båda borta: %q", got)
+	}
+	drain(other)
+	h.SetDoing(first, "kodar")
+	if events := drain(other); len(events) != 0 {
+		t.Fatalf("inget ändrades men det skickades %v", events)
+	}
+	h.SetDoing(first, "chattar")
+	if events := drain(other); len(events) != 1 {
+		t.Fatalf("en ändring gav %v", events)
+	}
+}

@@ -61,34 +61,34 @@ func TestFileAreasAndUploads(t *testing.T) {
 	if err != nil || len(areas) != 1 || areas[0].CanUpload || areas[0].CanManage {
 		t.Fatalf("Bos areor: %+v, %v", areas, err)
 	}
-	if _, err := f.UploadRoom(bo.ID, area.ID, "a.zip"); err != ErrFeatureOff {
+	if _, err := f.UploadRoom(bo.ID, area.ID, "a.zip", false); err != ErrFeatureOff {
 		t.Fatalf("utan funktionen: %v", err)
 	}
-	if _, err := f.AddFile(bo.ID, area.ID, "a.zip", "blob-a", 10, "sum"); err != ErrFeatureOff {
+	if _, err := f.AddFile(bo.ID, area.ID, "a.zip", "blob-a", 10, "sum", false); err != ErrFeatureOff {
 		t.Fatalf("utan funktionen, AddFile: %v", err)
 	}
 	f.SetFeature(f.sysop.ID, bo.ID, FeatureUpload, true)
 
 	// Filnamn som kunde peka fel eller gömma filen godkänns inte.
 	for _, bad := range []string{"", ".dold", "a/b", `a\b`, "..", "x\x1b[2J", strings.Repeat("x", 81)} {
-		if _, err := f.UploadRoom(bo.ID, area.ID, bad); err != ErrBadFileName {
+		if _, err := f.UploadRoom(bo.ID, area.ID, bad, false); err != ErrBadFileName {
 			t.Fatalf("filnamnet %q: %v", bad, err)
 		}
 	}
 	// å skrivet som a plus ring, som en Mac skickar det, är samma namn.
-	if _, err := f.UploadRoom(bo.ID, area.ID, "ra\u030aka.txt"); err != nil {
+	if _, err := f.UploadRoom(bo.ID, area.ID, "ra\u030aka.txt", false); err != nil {
 		t.Fatalf("filnamn i NFD: %v", err)
 	}
-	if room, err := f.UploadRoom(bo.ID, area.ID, "a.zip"); err != nil || room != 1000 {
+	if room, err := f.UploadRoom(bo.ID, area.ID, "a.zip", false); err != nil || room != 1000 {
 		t.Fatalf("utrymme = %d, %v", room, err)
 	}
-	if _, err := f.AddFile(bo.ID, area.ID, "tom.txt", "blob-0", 0, "sum"); err != ErrEmptyFile {
+	if _, err := f.AddFile(bo.ID, area.ID, "tom.txt", "blob-0", 0, "sum", false); err != ErrEmptyFile {
 		t.Fatalf("tom fil: %v", err)
 	}
-	if _, err := f.AddFile(bo.ID, area.ID, "stor.zip", "blob-x", 1001, "sum"); err != ErrFileTooBig {
+	if _, err := f.AddFile(bo.ID, area.ID, "stor.zip", "blob-x", 1001, "sum", false); err != ErrFileTooBig {
 		t.Fatalf("för stor fil: %v", err)
 	}
-	file, err := f.AddFile(bo.ID, area.ID, "Hej.zip", "blob-a", 900, "abc123")
+	file, err := f.AddFile(bo.ID, area.ID, "Hej.zip", "blob-a", 900, "abc123", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,21 +101,21 @@ func TestFileAreasAndUploads(t *testing.T) {
 		t.Fatalf("raden i kanalen: %+v %v", f.rec.posted, f.rec.audiences)
 	}
 	// Samma namn går inte igen, inte heller med annat skiftläge.
-	if _, err := f.UploadRoom(bo.ID, area.ID, "hej.ZIP"); err != ErrFileExists {
+	if _, err := f.UploadRoom(bo.ID, area.ID, "hej.ZIP", false); err != ErrFileExists {
 		t.Fatalf("samma namn: %v", err)
 	}
 
 	// Kontots utrymme: 1500, varav 900 är använt.
-	if room, _ := f.UploadRoom(bo.ID, area.ID, "b.zip"); room != 600 {
+	if room, _ := f.UploadRoom(bo.ID, area.ID, "b.zip", false); room != 600 {
 		t.Fatalf("utrymme kvar = %d", room)
 	}
-	if _, err := f.AddFile(bo.ID, area.ID, "b.zip", "blob-b", 700, "sum"); err != ErrFileQuota {
+	if _, err := f.AddFile(bo.ID, area.ID, "b.zip", "blob-b", 700, "sum", false); err != ErrFileQuota {
 		t.Fatalf("över kontots utrymme: %v", err)
 	}
-	if _, err := f.AddFile(bo.ID, area.ID, "b.zip", "blob-b", 600, "sum"); err != nil {
+	if _, err := f.AddFile(bo.ID, area.ID, "b.zip", "blob-b", 600, "sum", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.UploadRoom(bo.ID, area.ID, "c.zip"); err != ErrFileQuota {
+	if _, err := f.UploadRoom(bo.ID, area.ID, "c.zip", false); err != ErrFileQuota {
 		t.Fatalf("fullt konto: %v", err)
 	}
 	if used, allowed, err := f.FileUsage(bo.ID); err != nil || used != 1500 || allowed != 1500 {
@@ -212,7 +212,7 @@ func TestFilesWaitingForApproval(t *testing.T) {
 	f.SetFeature(f.sysop.ID, f.sysop.ID, FeatureUpload, true) // även sysop behöver funktionen
 	area, _ := f.CreateFileArea(f.sysop.ID, "texter", "")
 
-	file, err := f.AddFile(bo.ID, area.ID, "a.txt", "blob-a", 10, "sum")
+	file, err := f.AddFile(bo.ID, area.ID, "a.txt", "blob-a", 10, "sum", false)
 	if err != nil || file.Approved {
 		t.Fatalf("filen: %+v, %v", file, err)
 	}
@@ -243,7 +243,7 @@ func TestFilesWaitingForApproval(t *testing.T) {
 		t.Fatalf("väntande fil bland nyheterna: %+v", got)
 	}
 	// Namnet är ändå upptaget.
-	if _, err := f.UploadRoom(f.sysop.ID, area.ID, "a.txt"); err != ErrFileExists {
+	if _, err := f.UploadRoom(f.sysop.ID, area.ID, "a.txt", false); err != ErrFileExists {
 		t.Fatalf("samma namn som en väntande fil: %v", err)
 	}
 
@@ -265,7 +265,7 @@ func TestFilesWaitingForApproval(t *testing.T) {
 	}
 
 	// Sysops egna filer väntar inte.
-	if own, err := f.AddFile(f.sysop.ID, area.ID, "b.txt", "blob-b", 10, "sum"); err != nil || !own.Approved {
+	if own, err := f.AddFile(f.sysop.ID, area.ID, "b.txt", "blob-b", 10, "sum", false); err != nil || !own.Approved {
 		t.Fatalf("sysops fil: %+v, %v", own, err)
 	}
 }
@@ -305,15 +305,15 @@ func TestProjectFileArea(t *testing.T) {
 		if areas, _ := f.FileAreas(outsider.ID); len(areas) != 0 {
 			t.Fatalf("%s listar projektets area: %+v", outsider.Name, areas)
 		}
-		if _, err := f.AddFile(outsider.ID, area.ID, "x", "blob-x", 1, "sum"); err != ErrNotFound {
+		if _, err := f.AddFile(outsider.ID, area.ID, "x", "blob-x", 1, "sum", false); err != ErrNotFound {
 			t.Fatalf("%s laddade upp: %v", outsider.Name, err)
 		}
 	}
-	if _, err := f.AddFile(dan.ID, area.ID, "x", "blob-x", 1, "sum"); err != ErrReadOnly {
+	if _, err := f.AddFile(dan.ID, area.ID, "x", "blob-x", 1, "sum", false); err != ErrReadOnly {
 		t.Fatalf("läsrätt laddade upp: %v", err)
 	}
 
-	file, err := f.AddFile(cia.ID, area.ID, "bygge.tar", "blob-c", 100, "sum")
+	file, err := f.AddFile(cia.ID, area.ID, "bygge.tar", "blob-c", 100, "sum", false)
 	if err != nil || !file.Approved || file.Path() != "/projekt/hej/bygge.tar" {
 		t.Fatalf("filen: %+v, %v", file, err)
 	}
@@ -363,4 +363,167 @@ func TestFormatSize(t *testing.T) {
 			t.Errorf("FormatSize(%d) = %q, vill ha %q", n, got, want)
 		}
 	}
+}
+
+// Att spara över och byta namn, som när arkivet är monterat som en disk.
+func TestReplaceAndRenameFiles(t *testing.T) {
+	f, blobs := filesFixture(t)
+	bo, _ := f.member("Bo")
+	cia, _ := f.member("Cia")
+	for _, id := range []int64{bo.ID, cia.ID} {
+		f.SetFeature(f.sysop.ID, id, FeatureUpload, true)
+	}
+	area, err := f.CreateFileArea(f.sysop.ID, "verktyg", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(who int64, name, blob string, size int64, replace bool) (File, error) {
+		return f.AddFile(who, area.ID, name, blob, size, "sum-"+blob, replace)
+	}
+	first, err := add(bo.ID, "Rapport.txt", "b1", 900, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetFileDescription(bo.ID, first.ID, "Vår rapport")
+	f.FetchFile(cia.ID, first.ID)
+
+	// Utrymmet är 1500. Den gamla filens 900 räknas som ledigt när den ersätts.
+	if room, err := f.UploadRoom(bo.ID, area.ID, "rapport.txt", true); err != nil || room != 1000 {
+		t.Fatalf("utrymme = %d, %v", room, err)
+	}
+	second, err := add(bo.ID, "rapport.txt", "b2", 1000, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := f.File(cia.ID, first.ID)
+	if second.ID != first.ID || got.Blob != "b2" || got.Size != 1000 || got.SHA256 != "sum-b2" || got.Name != "rapport.txt" || got.Description != "Vår rapport" || got.Downloads != 1 {
+		t.Fatalf("efter överskrivning: %+v", got)
+	}
+	if strings.Join(blobs.deleted, " ") != "b1" || len(f.rec.posted) != 1 {
+		t.Fatalf("borttaget %v, %d rader i kanalen", blobs.deleted, len(f.rec.posted))
+	}
+	// Går det inte ligger den gamla kvar orörd.
+	if _, err := add(bo.ID, "rapport.txt", "b3", 1001, true); err != ErrFileTooBig {
+		t.Fatalf("för stor: %v", err)
+	}
+
+	// Någon annan kommer inte åt filen, varken genom att spara eller byta namn.
+	if _, err := add(cia.ID, "rapport.txt", "c1", 10, true); err != ErrFileExists {
+		t.Fatalf("Cia skrev över: %v", err)
+	}
+	mine, err := add(cia.ID, "cia.txt", "c1", 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RenameFile(cia.ID, mine.ID, "rapport.txt", true); err != ErrFileExists {
+		t.Fatalf("Cia bytte namn över: %v", err)
+	}
+	if _, err := f.RenameFile(cia.ID, first.ID, "kapad.txt", false); err != ErrForbidden {
+		t.Fatalf("Cia bytte namn på Bos fil: %v", err)
+	}
+	if got, _ := f.File(bo.ID, first.ID); got.Blob != "b2" || got.Name != "rapport.txt" || len(blobs.deleted) != 1 {
+		t.Fatalf("Bos fil är ändrad: %+v, %v", got, blobs.deleted)
+	}
+
+	// Vanligt namnbyte, och bara stora bokstäver.
+	if got, err := f.RenameFile(cia.ID, mine.ID, "Nytt.txt", false); err != nil || got.Name != "Nytt.txt" || got.ID != mine.ID {
+		t.Fatalf("namnbyte: %+v, %v", got, err)
+	}
+	for _, name := range []string{"NYTT.txt", "NYTT.txt"} {
+		if got, err := f.RenameFile(cia.ID, mine.ID, name, false); err != nil || got.Name != name {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+	}
+	for _, bad := range []string{"", ".dold", "../x"} {
+		if _, err := f.RenameFile(cia.ID, mine.ID, bad, false); err != ErrBadFileName {
+			t.Fatalf("namnet %q: %v", bad, err)
+		}
+	}
+
+	// Ett tillfälligt namn berättas inte förrän filen har fått sitt riktiga.
+	posted := len(f.rec.posted)
+	tmp, err := add(cia.ID, "bild.png.1f13.partial", "c2", 20, false)
+	if err != nil || len(f.rec.posted) != posted {
+		t.Fatalf("tillfälligt namn: %v, %d rader", err, len(f.rec.posted)-posted)
+	}
+	if _, err := f.RenameFile(cia.ID, tmp.ID, "bild.png", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rec.posted) != posted+1 || !strings.Contains(f.rec.posted[posted].Body, "laddade upp bild.png (20 B)") {
+		t.Fatalf("raderna: %+v", f.rec.posted[posted:])
+	}
+	// En ny version samma väg tar över den gamla raden, utan rad i kanalen.
+	next, _ := add(cia.ID, "bild.png.77aa.partial", "c3", 30, false)
+	if _, err := f.RenameFile(cia.ID, next.ID, "bild.png", false); err != ErrFileExists {
+		t.Fatalf("utan replace: %v", err)
+	}
+	if got, err := f.RenameFile(cia.ID, next.ID, "bild.png", true); err != nil || got.ID != tmp.ID || got.Blob != "c3" || got.Size != 30 {
+		t.Fatalf("ny version: %+v, %v", got, err)
+	}
+	if _, err := f.File(cia.ID, next.ID); err != ErrNotFound {
+		t.Fatalf("den tillfälliga ligger kvar: %v", err)
+	}
+	if strings.Join(blobs.deleted, " ") != "b1 c2" || len(f.rec.posted) != posted+1 {
+		t.Fatalf("borttaget %v, %d rader", blobs.deleted, len(f.rec.posted)-posted)
+	}
+
+	// Sysop får ändra andras. Då står sysop som uppladdare.
+	f.SetFeature(f.sysop.ID, f.sysop.ID, FeatureUpload, true)
+	if got, err := add(f.sysop.ID, "bild.png", "s1", 5, true); err != nil || got.ID != tmp.ID || got.Uploader != f.sysop.Name {
+		t.Fatalf("sysop: %+v, %v", got, err)
+	}
+
+	// Den som inte längre får ladda upp får inte heller spara över eller byta namn.
+	f.SetFeature(f.sysop.ID, bo.ID, FeatureUpload, false)
+	if _, err := add(bo.ID, "rapport.txt", "b4", 1, true); err != ErrFeatureOff {
+		t.Fatalf("utan funktionen: %v", err)
+	}
+	if _, err := f.RenameFile(bo.ID, first.ID, "x.txt", false); err != ErrFeatureOff {
+		t.Fatalf("namnbyte utan funktionen: %v", err)
+	}
+}
+
+// Det sysop har godkänt går inte att byta ut mot något annat i smyg.
+func TestReplacedFileWaitsAgain(t *testing.T) {
+	f, _ := filesFixture(t)
+	f.Core.opts.Files.Approve = true
+	bo, _ := f.member("Bo")
+	cia, _ := f.member("Cia")
+	f.SetFeature(f.sysop.ID, bo.ID, FeatureUpload, true)
+	f.SetFeature(f.sysop.ID, cia.ID, FeatureUpload, true)
+	area, _ := f.CreateFileArea(f.sysop.ID, "verktyg", "")
+	file, err := f.AddFile(bo.ID, area.ID, "a.txt", "b1", 10, "s", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cia ser inte filen som väntar, men namnet är taget.
+	if _, err := f.AddFile(cia.ID, area.ID, "a.txt", "c1", 10, "s", true); err != ErrFileExists {
+		t.Fatalf("över en väntande fil: %v", err)
+	}
+	waits := func(what string) {
+		t.Helper()
+		if _, err := f.File(cia.ID, file.ID); err != ErrNotFound {
+			t.Fatalf("%s: Cia ser filen utan att den är godkänd (%v)", what, err)
+		}
+		if err := f.ApproveFile(f.sysop.ID, file.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.File(cia.ID, file.ID); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	waits("ny")
+	if _, err := f.AddFile(bo.ID, area.ID, "a.txt", "b2", 10, "s", true); err != nil {
+		t.Fatal(err)
+	}
+	waits("överskriven")
+	if _, err := f.RenameFile(bo.ID, file.ID, "b.txt", false); err != nil {
+		t.Fatal(err)
+	}
+	waits("nytt namn")
+	other, _ := f.AddFile(bo.ID, area.ID, "c.partial", "b3", 10, "s", false)
+	if _, err := f.RenameFile(bo.ID, other.ID, "b.txt", true); err != nil {
+		t.Fatal(err)
+	}
+	waits("ersatt genom namnbyte")
 }

@@ -79,7 +79,7 @@ Du kan också skapa en kod direkt på servern:
 | **C** | Huvudmenyn | Chatt |
 | **P** | Huvudmenyn | Projekt (om funktionen är påslagen för kontot) |
 | **O** | Huvudmenyn | Ormtornet (om spelet är påslaget på servern) |
-| **V** | Huvudmenyn | Vilka som är inne just nu |
+| **V** | Huvudmenyn | Vilka som är inne just nu, och vad de gör |
 | **N** | Huvudmenyn | Mina nycklar |
 | **I** | Huvudmenyn | Info: servern och det senaste i Kodbox |
 | **S** | Huvudmenyn | Sysop-menyn (bara sysop) |
@@ -117,6 +117,12 @@ raderna räknas som lästa. Programkörningar visas inte i rutan, bara i
 projektets kanal och under Provkör. Under den står servern (operativsystem,
 processor, minne och ledigt på disken) och de senast tillagda funktionerna,
 och därunder vädret, om det är påslaget på servern.
+
+Under hälsningen står vad de andra som är inne gör, till exempel "Cia
+chattar · Bo i Ormtornet". Alla ser det, även i en smal terminal. Där står
+bara vilken del av Kodbox det är, aldrig vilket projekt, vilken kanal, fil
+eller vilket brev. Texterna finns i `internal/ui/doing.go`.
+
 I en smal terminal står chatten som rader under "Sedan sist", och
 uppgifterna om servern finns under **I**. Listan över nyheter
 står i `internal/ui/info.go`; lägg till en rad där när något nytt är klart.
@@ -506,18 +512,42 @@ växeln som tar emot sftp.
 - **Godkännande.** Med `approve = true` väntar nya filer i de vanliga
   areorna tills sysop har godkänt dem (**G** på filen). Tills dess ser
   bara uppladdaren och sysop dem. Projektens areor berörs inte.
-- **En fil skrivs inte över.** Ta bort den gamla först. En överföring
-  som bryts blir ingen fil.
+- **Spara över och byta namn** får samma personer som får ta bort filen,
+  om de också får ladda upp. Den gamla filen ligger kvar tills den nya är
+  framme, så en överföring som bryts ändrar inget. Beskrivningen följer
+  med, och det blir ingen ny rad i kanalen. Filer kan inte flyttas mellan
+  areor. Med `approve = true` väntar en ändrad eller omdöpt fil i en
+  vanlig area på sysop igen. När någon annan än uppladdaren ändrar en fil
+  i en vanlig area loggas det.
 - **SHA-256-summan** räknas när filen tas emot och visas på filen, så
   att den som hämtar kan kontrollera den.
 - **Till containern.** En fil i projektets area kan kopieras in i `/work`
   i den egna containern för projektet: **C** på filen, när containern är
   igång.
 
+**Som en disk på datorn.** Med [rclone](https://rclone.org) kan arkivet
+monteras och användas från Finder. Provat på macOS, utan macFUSE:
+
+```sh
+rclone config create kodbox sftp host kodbox.example.org user bo \
+  key_file ~/.ssh/id_ed25519 shell_type none
+mkdir -p ~/Kodbox
+rclone nfsmount kodbox: ~/Kodbox --vfs-cache-mode full \
+  --sftp-connections 2 --dir-cache-time 10s
+```
+
+`--sftp-connections 2` behövs, för fler släpper Kodbox inte in. Disken
+finns så länge kommandot körs; `umount ~/Kodbox` tar bort den. Mappar,
+tomma filer och filer vars namn börjar med punkt tas inte emot.
+
+Tänk på att rclone skickar filen först efter att den är sparad på disken.
+Säger Kodbox nej, till exempel för att filen är någon annans, ser den
+ändå sparad ut på den egna datorn. Felet syns bara där rclone körs.
+
 Sftp är här inte operativsystemets. Klienten ser ett träd som bara
 finns i Kodbox: en mapp per area, och under `projekt` en mapp per
-projekt man är med i. Det går inte att nå serverns filer, skapa mappar,
-byta namn eller ändra rättigheter. Varje sak klienten ber om
+projekt man är med i. Det går inte att nå serverns filer, skapa mappar
+eller ändra rättigheter. Varje sak klienten ber om
 kontrolleras i `core` med kontot som det ser ut just då, så ett avstängt
 konto eller en borttagen medlem tappar åtkomsten direkt. Innehållet
 ligger i `files/` i datamappen under slumpade namn.

@@ -73,3 +73,52 @@ func TestUnreadEverywhereAndOnlineInChat(t *testing.T) {
 	nt.expect("+2")
 	nt.show("Chatten, smalt")
 }
+
+// TestMenuShowsWhatOthersDo: huvudmenyn visar vad de andra gör, direkt
+// när de byter skärm, utan namn på projekt eller kanaler.
+func TestMenuShowsWhatOthersDo(t *testing.T) {
+	b := startBBS(t, nil)
+	_, boKey := b.member("Bo")
+	cia, ciaKey := b.member("Cia")
+	_, err := b.core.CreateProject(cia.ID, "hemligt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm := b.dial("x", boKey, 80, 24)
+	tm.expect("Du är ensam här just nu.")
+	nt := b.dial("x", boKey, 38, 20)
+	nt.expect("Huvudmeny")
+
+	ct := b.dial("x", ciaKey, 80, 24)
+	ct.expect("Bo på huvudmenyn")
+	tm.expect("Cia på huvudmenyn")
+	ct.press("p")
+	ct.expect("hemligt")
+	tm.expect("Cia tittar på projekt")
+	nt.expect("Cia tittar på projekt")
+	ct.press("\r")
+	ct.expect("[H] Historik")
+	tm.never("hemligt")
+	ct.press("\x1b")
+	ct.expect("Enter öppna")
+	ct.press("\x1b")
+	ct.expect("[C] Chatt")
+	ct.press("c")
+	tm.expect("Cia chattar")
+	nt.expect("Cia chattar")
+	tm.show("Huvudmenyn med vad andra gör")
+	nt.show("Huvudmenyn med vad andra gör, smalt")
+	tm.press("v")
+	tm.expect("Cia  chattar  sedan")
+	tm.show("Vilka är inne, med vad de gör")
+	tm.press("\x1b")
+	tm.expect("Cia chattar")
+	ct.typeLine("/borta")
+	tm.expect("Cia är borta")
+	ct.press("x")
+	tm.expect("Cia chattar")
+	ct.press("\x1b")
+	ct.expect("[L] Lägg på")
+	ct.press("l")
+	tm.expectGone("Cia")
+}

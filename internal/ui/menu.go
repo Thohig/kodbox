@@ -55,7 +55,7 @@ type menu struct {
 	chat    []core.RecentMessage
 	typing  map[int64]typist
 	shown   []menuItem // menyvalen som gäller för kontot just nu
-	online  int
+	online  []hub.Presence
 	message string
 }
 
@@ -128,7 +128,7 @@ func (m *menu) reload() tea.Cmd {
 		}
 		m.shown = append(m.shown, item)
 	}
-	m.online = len(e.deps.Hub.Online())
+	m.online = e.deps.Hub.Online()
 	if err != nil {
 		var cmd tea.Cmd
 		m.message, cmd = fail(err)
@@ -172,13 +172,16 @@ func (m *menu) view() string {
 	e := m.env
 	greeting := "Välkommen, " + styleAccent.Render(e.account.Name) + "!"
 	presence := "Du är ensam här just nu."
-	if m.online > 1 {
-		presence = fmt.Sprintf("%d inne just nu.", m.online)
+	if len(m.online) > 1 {
+		presence = fmt.Sprintf("%d inne just nu.", len(m.online))
 	}
 	if e.narrow() {
 		greeting += "\n" + styleDim.Render(presence)
 	} else {
 		greeting += "  " + styleDim.Render(presence)
+	}
+	if others := othersLine(m.online, e.account.ID, e.width); others != "" {
+		greeting += "\n" + others
 	}
 
 	var items []string

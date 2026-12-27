@@ -459,49 +459,86 @@ func (c *Core) MarkFilesSeen(actorID, fileID int64) error {
 	return err
 }
 
-// uploadRoom kontrollerar att aktören får lägga en fil med det namnet i
-// arean, och säger hur stor den får vara som mest.
-func (c *Core) uploadRoom(q querier, actorID, areaID int64, name string) (Account, FileArea, string, int64, error) {
-	actor, a, err := c.area(q, actorID, areaID)
-	if err != nil {
-		return actor, a, "", 0, err
+// spot är en plats för en fil i en area, som aktören får lägga den på.
+type spot struct {
+	actor Account
+	area  FileArea
+	name  string
+	old   File // filen som ligger där och ska ersättas; ID 0 = platsen är ledig
+}
+
+// spot kontrollerar att aktören får lägga en fil med det namnet i arean.
+// Ligger det redan en fil där går det bara med replace, och bara om
+// aktören får ändra den filen.
+func (c *Core) spot(q querier, actorID, areaID int64, name string, replace bool) (spot, error) {
+	var s spot
+	var err error
+	if s.actor, s.area, err = c.area(q, actorID, areaID); err != nil {
+		return s, err
 	}
-	if !a.CanUpload {
+	if !s.area.CanUpload {
 		if on, _ := c.enabled(q, actorID, FeatureUpload); !on {
-			return actor, a, "", 0, ErrFeatureOff
+			return s, ErrFeatureOff
 		}
-		return actor, a, "", 0, ErrReadOnly
+		return s, ErrReadOnly
 	}
-	if name, err = CleanFileName(name); err != nil {
-		return actor, a, "", 0, err
+	if s.name, err = CleanFileName(name); err != nil {
+		return s, err
 	}
-	var taken bool
-	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM files WHERE area_id = ? AND name_key = ?)`, areaID, strings.ToLower(name)).Scan(&taken); err != nil {
-		return actor, a, "", 0, err
+	var id int64
+	err = q.QueryRow(`SELECT id FROM files WHERE area_id = ? AND name_key = ?`, areaID, strings.ToLower(s.name)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, nil
 	}
-	if taken {
-		return actor, a, "", 0, ErrFileExists
+	if err != nil {
+		return s, err
 	}
+	if !replace {
+		return s, ErrFileExists
+	}
+	// En fil som aktören inte får ändra, eller inte ens ser för att den
+	// väntar på sysop, tar bara upp namnet.
+	_, s.old, err = c.manageFile(q, actorID, id)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotOwner) || errors.Is(err, ErrForbidden) {
+		err = ErrFileExists
+	}
+	return s, err
+}
+
+// approved säger om en fil som aktören lägger på platsen syns genast,
+// eller väntar på sysop.
+func (c *Core) approved(s spot) bool {
+	return !c.opts.Files.Approve || s.area.ProjectID != 0 || s.actor.IsSysop()
+}
+
+// room är hur stor en fil på platsen får vara som mest. Utrymmet som den
+// gamla filen tar räknas som ledigt.
+func (c *Core) room(q querier, s spot) (int64, error) {
 	var mine, all int64
-	if err := q.QueryRow(`SELECT COALESCE(SUM(size) FILTER (WHERE account_id = ?), 0), COALESCE(SUM(size), 0) FROM files`, actorID).Scan(&mine, &all); err != nil {
-		return actor, a, "", 0, err
+	if err := q.QueryRow(`SELECT COALESCE(SUM(size) FILTER (WHERE account_id = ?1), 0), COALESCE(SUM(size), 0) FROM files WHERE id <> ?2`,
+		s.actor.ID, s.old.ID).Scan(&mine, &all); err != nil {
+		return 0, err
 	}
 	l := c.opts.Files
 	switch {
 	case mine >= l.PerAccount:
-		return actor, a, "", 0, ErrFileQuota
+		return 0, ErrFileQuota
 	case all >= l.Total:
-		return actor, a, "", 0, ErrFilesFull
+		return 0, ErrFilesFull
 	}
-	return actor, a, name, min(l.MaxFile, l.PerAccount-mine, l.Total-all), nil
+	return min(l.MaxFile, l.PerAccount-mine, l.Total-all), nil
 }
 
 // UploadRoom säger hur stor en fil med det namnet får vara som mest när
 // aktören lägger den i arean, eller varför det inte går. Anropas innan
-// innehållet tas emot.
-func (c *Core) UploadRoom(actorID, areaID int64, name string) (int64, error) {
-	_, _, _, room, err := c.uploadRoom(c.db, actorID, areaID, name)
-	return room, err
+// innehållet tas emot. Med replace får den ersätta en fil som aktören
+// får ändra.
+func (c *Core) UploadRoom(actorID, areaID int64, name string, replace bool) (int64, error) {
+	s, err := c.spot(c.db, actorID, areaID, name, replace)
+	if err != nil {
+		return 0, err
+	}
+	return c.room(c.db, s)
 }
 
 // uploadError förklarar varför en fil av den storleken inte får plats,
@@ -525,12 +562,22 @@ func (c *Core) uploadError(size, room int64) error {
 // En fil i en vanlig area väntar på sysop om servern är inställd så.
 // Annars berättas det i kanalen: projektets för ett projekts area, den
 // första vanliga kanalen för de andra.
-func (c *Core) AddFile(actorID, areaID int64, name, blob string, size int64, sha256 string) (File, error) {
+//
+// Med replace får filen ersätta en som aktören får ändra. Då behåller den
+// sin beskrivning och sina hämtningar, och det berättas inte i kanalen:
+// den som arbetar i en fil sparar ofta.
+func (c *Core) AddFile(actorID, areaID int64, name, blob string, size int64, sha256 string, replace bool) (File, error) {
 	var f File
 	var m Message
 	var audience []int64
+	var old File
 	err := c.inTx(func(tx *sql.Tx) error {
-		actor, a, clean, room, err := c.uploadRoom(tx, actorID, areaID, name)
+		s, err := c.spot(tx, actorID, areaID, name, replace)
+		if err != nil {
+			return err
+		}
+		old = s.old
+		room, err := c.room(tx, s)
 		if err != nil {
 			return err
 		}
@@ -541,24 +588,121 @@ func (c *Core) AddFile(actorID, areaID int64, name, blob string, size int64, sha
 			return err
 		}
 		now := c.unix()
-		f = File{AreaID: a.ID, Area: a.Name, ProjectID: a.ProjectID, Name: clean, Blob: blob, Size: size, SHA256: sha256,
-			AccountID: actorID, Uploader: actor.Name, At: time.Unix(now, 0),
-			Approved: !c.opts.Files.Approve || a.ProjectID != 0 || actor.IsSysop()}
+		f = File{AreaID: s.area.ID, Area: s.area.Name, ProjectID: s.area.ProjectID, Name: s.name, Blob: blob, Size: size, SHA256: sha256,
+			AccountID: actorID, Uploader: s.actor.Name, At: time.Unix(now, 0), Approved: c.approved(s)}
+		if old.ID != 0 {
+			f, err = c.replaceFile(tx, actorID, old, f)
+			return err
+		}
 		res, err := tx.Exec(`INSERT INTO files (area_id, name, name_key, blob, size, sha256, account_id, approved, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.AreaID, f.Name, strings.ToLower(f.Name), f.Blob, f.Size, f.SHA256, actorID, f.Approved, now)
 		if err != nil {
 			return err
 		}
 		f.ID, _ = res.LastInsertId()
-		if f.Approved {
+		if f.Approved && !unfinished(f.Name) {
 			m, audience, err = c.announceFile(tx, f)
 		}
 		return err
 	})
-	if err == nil && m.ID != 0 {
+	if err != nil {
+		return f, err
+	}
+	if m.ID != 0 {
 		c.opts.Notifier.MessagePosted(m, audience)
 	}
-	return f, err
+	if old.ID != 0 {
+		c.opts.Blobs.Delete(old.Blob)
+	}
+	return f, nil
+}
+
+// unfinished säger om namnet är ett som sftp-klienter använder medan en
+// fil är på väg upp. Den får sitt riktiga namn när den är framme, och
+// först då är den något att berätta om.
+func unfinished(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasSuffix(name, ".partial") || strings.HasSuffix(name, ".filepart") || strings.HasSuffix(name, ".part")
+}
+
+// replaceFile låter raden för old få innehållet, namnet och uppladdaren
+// från f. Den som anropar tar bort old:s innehåll från disk efteråt.
+func (c *Core) replaceFile(tx *sql.Tx, actorID int64, old, f File) (File, error) {
+	if _, err := tx.Exec(`UPDATE files SET name = ?, name_key = ?, blob = ?, size = ?, sha256 = ?, account_id = ?, approved = ?, created_at = ? WHERE id = ?`,
+		f.Name, strings.ToLower(f.Name), f.Blob, f.Size, f.SHA256, f.AccountID, f.Approved, f.At.Unix(), old.ID); err != nil {
+		return f, err
+	}
+	f.ID, f.Description, f.Downloads = old.ID, old.Description, old.Downloads
+	if old.AccountID != actorID && old.ProjectID == 0 {
+		return f, c.audit(tx, &actorID, "file.replace", old.Uploader, old.Path())
+	}
+	return f, nil
+}
+
+// RenameFile byter namn på en fil inom arean. För den som laddade upp
+// den och för den som sköter arean, om de också får ladda upp. Med
+// replace får den ta platsen för en annan fil som aktören får ändra.
+//
+// I en area där filer väntar på sysop får filen vänta igen: namnet är en
+// del av det som godkändes.
+func (c *Core) RenameFile(actorID, fileID int64, name string, replace bool) (File, error) {
+	var f, old File
+	var m Message
+	var audience []int64
+	err := c.inTx(func(tx *sql.Tx) error {
+		var err error
+		if _, f, err = c.manageFile(tx, actorID, fileID); err != nil {
+			return err
+		}
+		// Bara stora och små bokstäver skiljer: då är platsen filens egen.
+		clean, err := CleanFileName(name)
+		if err != nil {
+			return err
+		}
+		same := strings.ToLower(clean) == strings.ToLower(f.Name)
+		s, err := c.spot(tx, actorID, f.AreaID, name, replace || same)
+		if err != nil {
+			return err
+		}
+		if s.name == f.Name {
+			return nil
+		}
+		before := f
+		f.Name = s.name
+		if f.Approved && !same {
+			f.Approved = c.approved(s)
+		}
+		if s.old.ID != 0 && !same {
+			old = s.old
+			if _, err := tx.Exec(`DELETE FROM files WHERE id = ?`, f.ID); err != nil {
+				return err
+			}
+			if f, err = c.replaceFile(tx, actorID, old, f); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(`UPDATE files SET name = ?, name_key = ?, approved = ? WHERE id = ?`, f.Name, strings.ToLower(f.Name), f.Approved, f.ID); err != nil {
+			return err
+		}
+		if before.AccountID != actorID && before.ProjectID == 0 {
+			if err := c.audit(tx, &actorID, "file.rename", before.Uploader, before.Path()+" → "+f.Name); err != nil {
+				return err
+			}
+		}
+		if old.ID == 0 && f.Approved && unfinished(before.Name) && !unfinished(f.Name) {
+			m, audience, err = c.announceFile(tx, f)
+		}
+		return err
+	})
+	if err != nil {
+		return f, err
+	}
+	if m.ID != 0 {
+		c.opts.Notifier.MessagePosted(m, audience)
+	}
+	if old.ID != 0 {
+		c.opts.Blobs.Delete(old.Blob)
+	}
+	return f, nil
 }
 
 // announceFile lägger en rad i kanalen om att filen finns.
@@ -593,7 +737,7 @@ func (c *Core) announceFile(tx *sql.Tx, f File) (Message, []int64, error) {
 
 // manageFile hämtar en fil som aktören får ändra: sin egen, eller en i
 // en area aktören sköter.
-func (c *Core) manageFile(tx *sql.Tx, actorID, fileID int64) (Account, File, error) {
+func (c *Core) manageFile(tx querier, actorID, fileID int64) (Account, File, error) {
 	actor, projects, _, err := c.areaAccess(tx, actorID)
 	if err != nil {
 		return actor, File{}, err

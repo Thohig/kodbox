@@ -145,12 +145,73 @@ func testArchiveOverSFTP(t *testing.T, b *bbs) {
 		t.Fatalf("den sparade filen: %+v, %v", stored, err)
 	}
 
-	// En fil skrivs inte över, och ingen annan tar bort den.
-	if err := put(boC, "/verktyg/hej.txt", []byte("ny")); err == nil {
-		t.Fatal("filen skrevs över")
+	// Ingen annan skriver över filen, byter namn på den eller tar bort den.
+	b.core.SetFeature(b.sysop.ID, cia.ID, core.FeatureUpload, true)
+	if err := put(ciaC, "/verktyg/hej.txt", []byte("kapad")); err == nil {
+		t.Fatal("någon annan skrev över filen")
+	}
+	if err := ciaC.PosixRename("/verktyg/hej.txt", "/verktyg/kapad.txt"); err == nil {
+		t.Fatal("någon annan bytte namn på filen")
 	}
 	if err := danC.Remove("/verktyg/hej.txt"); err == nil {
 		t.Fatal("någon annan tog bort filen")
+	}
+	read := func(c *sftp.Client, path string) string {
+		t.Helper()
+		f, err := c.Open(path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		defer f.Close()
+		data, err := io.ReadAll(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	// Bo sparar en ny version. Tills den är framme läser Dan den gamla.
+	w, err := boC.Create("/verktyg/hej.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write([]byte("ny version\n"))
+	if got := read(danC, "/verktyg/hej.txt"); got != string(small) {
+		t.Fatalf("mitt i en överskrivning: %q", got)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(danC, "/verktyg/hej.txt"); got != "ny version\n" {
+		t.Fatalf("efter överskrivning: %q", got)
+	}
+	// Att ändra en bit eller lägga till i slutet går inte, och filen är orörd.
+	for _, flags := range []int{os.O_WRONLY, os.O_WRONLY | os.O_APPEND, os.O_WRONLY | os.O_CREATE | os.O_EXCL} {
+		if f, err := boC.OpenFile("/verktyg/hej.txt", flags); err == nil {
+			f.Close()
+			t.Fatalf("filen öppnades med flaggorna %x", flags)
+		}
+	}
+	// Skicka under ett tillfälligt namn och byt sedan, som rclone.
+	if err := put(boC, "/verktyg/hej.txt.12ab.partial", small); err != nil {
+		t.Fatal(err)
+	}
+	if err := boC.Rename("/verktyg/hej.txt.12ab.partial", "/verktyg/hej.txt"); err == nil {
+		t.Fatal("ett vanligt namnbyte skrev över en fil")
+	}
+	if err := boC.PosixRename("/verktyg/hej.txt.12ab.partial", "/verktyg/hej.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(danC, "/verktyg/hej.txt"); got != string(small) {
+		t.Fatalf("efter namnbyte: %q", got)
+	}
+	for _, to := range []string{"/hej.txt", "/projekt/hej/hej.txt", "/verktyg", "/verktyg/.dold", "/verktyg/../../hej.txt"} {
+		if err := boC.PosixRename("/verktyg/hej.txt", to); err == nil {
+			t.Fatalf("filen flyttades till %s", to)
+		}
+	}
+	// Det gamla innehållet är borta från disk: bara de två filerna finns.
+	if stored, _ := filepath.Glob(filepath.Join(b.dataDir, "files", "*")); len(stored) != 2 {
+		t.Fatalf("på disk: %v", stored)
 	}
 	// För stor fil (gränsen är 1 MB): inget blir kvar.
 	if err := put(boC, "/verktyg/enorm.bin", bytes.Repeat(big, 2)); err == nil {
@@ -192,7 +253,6 @@ func testArchiveOverSFTP(t *testing.T, b *bbs) {
 	boC = b.sftpClient(boKey)
 
 	// Projektets area: läsrätt hämtar men skickar inte, även med funktionen.
-	b.core.SetFeature(b.sysop.ID, cia.ID, core.FeatureUpload, true)
 	if err := put(boC, "/projekt/hej/bygge.tar", small); err != nil {
 		t.Fatal(err)
 	}

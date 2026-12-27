@@ -17,6 +17,8 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-27", "Se vad andra gör", "Under hälsningen på huvudmenyn står vad de andra som är inne gör: chattar, kodar eller vandrar i Ormtornet. Det syns också under Vilka är inne. Vilket projekt, vilken fil eller vilket brev det gäller visas aldrig."},
+	{"2026-12-27", "Spara i filarkivet", "Dina filer i filarkivet går att spara över och byta namn på med sftp. Med rclone blir arkivet en disk på din egen dator."},
 	{"2026-12-27", "Väder på huvudmenyn", "Vädret nu och de närmaste tre dagarna står i en ruta på huvudmenyn, med prognosen från SMHI. Fem dagar finns här under Info."},
 	{"2026-12-27", "Ormtornet", "Vandra i Ormtornet från terminalen, i samma torn som de som spelar på webben. Ta så mycket skatt du vågar och gå ut innan solen går ner. Tryck O i huvudmenyn, om spelet är påslaget på servern."},
 	{"2026-12-27", "Kodkontroll för Python", "Editorn visar de vanligaste syntaxfelen i Python när du slutar skriva. Ctrl+N går till felet, och frågar annars riktiga Python i en container."},
