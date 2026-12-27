@@ -327,8 +327,25 @@ image   = "docker.io/library/debian:trixie"
 socket  = "/run/kodbox-run/podman.sock"
 ```
 
-Avbilden hämtas aldrig av sig själv: det som står i `image` måste vara
-hämtat i förväg. Välj en avbild som har det språk ni kör. Så här körs
+Avbilden hämtas aldrig av sig själv: det som står i `image` måste
+finnas på servern i förväg.
+
+`deploy/Containerfile` ger en avbild med Go, Python och git ovanpå
+Debian. Bygg den som `kodbox-run` och peka `image` på den:
+
+```bash
+cp deploy/Containerfile /var/lib/kodbox-run/ && chown kodbox-run: /var/lib/kodbox-run/Containerfile
+systemd-run --user -M kodbox-run@ --wait --pipe podman build -t localhost/kodbox-run:latest -f /var/lib/kodbox-run/Containerfile /var/lib/kodbox-run
+```
+
+```toml
+image = "localhost/kodbox-run:latest"
+```
+
+Containrarna har inget nät, så paket och moduler som koden behöver
+måste finnas i avbilden. Lägg till dem i `Containerfile` och bygg om.
+Första `go run` i en ny container tar längre tid, eftersom Go bygger
+sitt standardbibliotek till `/work`. Så här körs
 det på en Debian 13 med Podman 5.4.2.
 
 ## Doors

@@ -1,0 +1,8 @@
+# Avbilden som projektens kod körs i: Debian med Go, Python och git.
+# Byggs på servern av användaren kodbox-run, se README.
+FROM docker.io/library/debian:trixie
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends golang-go python3 git ca-certificates less nano \
+ && rm -rf /var/lib/apt/lists/*
+# Containern har inget nät, så Go ska inte försöka hämta något.
+ENV GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local GOTELEMETRY=off
