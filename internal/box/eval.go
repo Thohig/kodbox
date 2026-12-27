@@ -59,7 +59,9 @@ func (r *Runner) Eval(ctx context.Context, accountID int64, code string) (Result
 	}()
 	source := func(w io.Writer) error {
 		out := tar.NewWriter(w)
-		if err := out.WriteHeader(&tar.Header{Name: "kod.py", Mode: 0o644, Size: int64(len(code)), ModTime: time.Now()}); err != nil {
+		// Tiden ligger bakåt: tar avrundar den, och varnar i svaret om filen
+		// kommer från framtiden.
+		if err := out.WriteHeader(&tar.Header{Name: "kod.py", Mode: 0o644, Size: int64(len(code)), ModTime: time.Now().Add(-time.Minute)}); err != nil {
 			return err
 		}
 		if _, err := io.WriteString(out, code); err != nil {
@@ -76,5 +78,9 @@ func (r *Runner) Eval(ctx context.Context, accountID int64, code string) (Result
 		return res, ErrNoPython
 	}
 	res.Output = strings.TrimRight(res.Output, "\n")
+	if err == nil && res.ExitCode == 137 && !res.TimedOut {
+		// Linux stoppade koden. Skalet skriver då bara "Killed".
+		res.Output = strings.TrimSpace(strings.TrimSuffix(res.Output, "Killed") + "\nAvbruten: koden tog för mycket minne")
+	}
 	return res, err
 }

@@ -119,7 +119,9 @@ func (r *Runner) once(ctx context.Context, n, command string, limit time.Duratio
 	default:
 		return res, fmt.Errorf("%w: %v", ErrStart, err)
 	}
-	if ctx.Err() != nil || res.Duration >= limit {
+	// Podman avbryter på sekunden, så tiden kan bli strax under gränsen.
+	stopped := res.ExitCode != 0 && res.Duration >= limit-300*time.Millisecond
+	if ctx.Err() != nil || stopped {
 		res.TimedOut = true
 		r.podman(context.Background(), nil, "rm", "--force", "--time", "1", n)
 	}
