@@ -200,7 +200,9 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 		ProjectsPerAccount: l.ProjectsPerAccount,
 		MembersPerProject:  l.ProjectMembers,
 	})
-	return line.New(cfg, app, h, repos, docs, log), nil
+	srv := line.New(cfg, app, h, repos, docs, log)
+	srv.Doors = doors()
+	return srv, nil
 }
 
 // onSignal kör stop vid Ctrl+C eller SIGTERM, med fem sekunder på sig.

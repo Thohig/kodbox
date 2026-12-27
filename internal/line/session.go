@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"kodbox/internal/core"
+	"kodbox/internal/door"
 	"kodbox/internal/hub"
 	"kodbox/internal/ui"
 )
@@ -29,6 +30,10 @@ type session struct {
 	client      *hub.Client // nil så länge anslutningen är en gäst
 	guestTimer  *time.Timer // bryter en gäst som dröjer för länge
 	leaveGuests func()      // lämnar platsen i väntrummet
+
+	gate       *gate            // styr vem som får inmatningen
+	doorCancel func()           // satt medan en door har terminalen
+	doorResize chan door.Window // nya fönsterstorlekar till dörren
 }
 
 // run kör programmet tills användaren lägger på eller linjen bryts, och
@@ -37,11 +42,15 @@ type session struct {
 func (r *session) run(app ui.App) (farewell string, position []byte) {
 	ctx, cancel := context.WithCancel(r.term.Context())
 	defer cancel()
+	r.gate = newGate(r.term)
+	defer r.gate.close()
+	r.mu.Lock()
 	r.ctx = ctx
+	r.mu.Unlock()
 
 	env := r.term.Environ()
 	r.program = tea.NewProgram(app,
-		tea.WithInput(r.term),
+		tea.WithInput(r.gate),
 		tea.WithOutput(r.term),
 		tea.WithEnvironment(env),
 		// Det finns ingen riktig terminal på serversidan att fråga, så
@@ -75,7 +84,7 @@ func (r *session) run(app ui.App) (farewell string, position []byte) {
 				return
 			case w := <-r.term.WindowChanges():
 				if w.Width > 0 && w.Height > 0 {
-					r.program.Send(tea.WindowSizeMsg{Width: w.Width, Height: w.Height})
+					r.resize(w)
 				}
 			}
 		}
@@ -136,6 +145,11 @@ func (r *session) pump(client *hub.Client) {
 	for {
 		select {
 		case event := <-client.Events:
+			if r.inDoor() {
+				// Gränssnittet står stilla bakom dörren. Det läser om
+				// allt det visar när användaren kommer tillbaka.
+				continue
+			}
 			r.program.Send(event)
 		case <-client.Done():
 			r.end(client.Reason(), false)
@@ -152,6 +166,7 @@ func (r *session) end(reason string, restarting bool) {
 	if restarting {
 		r.restarting.Store(true)
 	}
+	r.closeDoor()
 	go r.program.Send(ui.KickMsg{Reason: reason})
 	select {
 	case <-time.After(3 * time.Second):

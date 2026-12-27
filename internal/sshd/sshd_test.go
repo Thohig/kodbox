@@ -19,6 +19,7 @@ import (
 
 	"kodbox/internal/config"
 	"kodbox/internal/core"
+	"kodbox/internal/door"
 	"kodbox/internal/edit"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -41,6 +42,7 @@ type bbs struct {
 	core  *core.Core
 	hub   *hub.Hub
 	repos *repo.Store
+	doors *door.Registry // tom om inte testet lägger dit något
 	sysop core.Account
 
 	// Bara i delad drift: stoppa, krascha och starta programmet bakom
@@ -82,7 +84,7 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 	}
 	t.Cleanup(func() { db.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	b := &bbs{t: t}
+	b := &bbs{t: t, doors: door.NewRegistry()}
 
 	// newApp motsvarar att programmet startar: ny hubb, nya gränser,
 	// samma databas.
@@ -103,7 +105,9 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 			ProjectsPerAccount: cfg.Limits.ProjectsPerAccount,
 			MembersPerProject:  cfg.Limits.ProjectMembers,
 		})
-		return line.New(cfg, b.core, b.hub, repos, docs, log)
+		srv := line.New(cfg, b.core, b.hub, repos, docs, log)
+		srv.Doors = b.doors
+		return srv
 	}
 
 	var handle Handler

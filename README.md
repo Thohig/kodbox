@@ -194,6 +194,27 @@ storlek och längsta tid för en hämtning. Kommentarerna i filen förklarar var
 `kodbox.toml`, `data/` (databas och värdnyckel) och `backup/` ligger i
 `.gitignore` och ska aldrig checkas in.
 
+## Doors och containrar (förberett)
+
+Kodbox kan lämna över en sessions terminal till ett annat program och
+ta tillbaka den när programmet är klart. Det är grunden för doors
+(egna program och spel som startas inifrån) och för terminaler i
+isolerade containrar. Inga sådana program följer med än, och så länge
+listan är tom syns inget i menyn.
+
+- Ett program uppfyller `door.Program` i `internal/door` och läggs
+  till i `cmd/kodbox/doors.go`. Då dyker **D Doors** upp i huvudmenyn.
+- Programmet får tangenttryckningarna direkt, skärmen, fönstrets
+  storlek och vem som ringer. Det måste sluta när Kodbox säger till:
+  när linjen bryts, kontot stängs av eller Kodbox startas om.
+- Sysop slår av och på Doors per medlem, som övriga funktioner.
+- Efter en uppdatering av Kodbox hamnar man i listan över doors igen.
+  Det som ska överleva en uppdatering, till exempel en container, ska
+  leva utanför `kodbox-backend`. Programmet ansluter då bara dit.
+- Containrar är inte byggda. Det som återstår är ett program som
+  startar och ansluter till en container med gränser för minne,
+  processor, nät och tid, samt en containermotor på servern.
+
 ## Backup
 
 ```bash

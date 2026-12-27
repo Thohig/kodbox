@@ -13,6 +13,7 @@ const (
 	FeatureProjects Feature = "projects"
 	FeatureGitHub   Feature = "github"
 	FeatureMail     Feature = "mail"
+	FeatureDoors    Feature = "doors"
 )
 
 // FeatureInfo beskriver en funktion för sysop-menyn.
@@ -30,6 +31,13 @@ var features = []FeatureInfo{
 	{Feature: FeatureProjects, Name: "Projekt", Default: true},
 	{Feature: FeatureGitHub, Name: "GitHub", Default: false},
 	{Feature: FeatureMail, Name: "E-post", Default: false},
+	{Feature: FeatureDoors, Name: "Doors", Default: true},
+}
+
+// DoorAccess kontrollerar att aktören får starta doors, och ger kontot
+// som det ser ut just nu.
+func (c *Core) DoorAccess(actorID int64) (Account, error) {
+	return c.allowed(c.db, actorID, FeatureDoors)
 }
 
 var ErrFeatureOff = errors.New("funktionen är inte påslagen för ditt konto, be sysop om den")

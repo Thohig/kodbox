@@ -35,7 +35,7 @@ func TestFeaturesPerAccount(t *testing.T) {
 	for _, info := range list {
 		on[info.Feature] = info.Enabled
 	}
-	if !on[FeatureProjects] || on[FeatureGitHub] || on[FeatureMail] || len(on) != 3 {
+	if !on[FeatureProjects] || on[FeatureGitHub] || on[FeatureMail] || !on[FeatureDoors] || len(on) != 4 {
 		t.Fatalf("standardvärden: %+v", on)
 	}
 

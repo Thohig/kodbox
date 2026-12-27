@@ -20,6 +20,7 @@ import (
 
 	"kodbox/internal/config"
 	"kodbox/internal/core"
+	"kodbox/internal/door"
 	"kodbox/internal/edit"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -35,6 +36,7 @@ type Deps struct {
 	CodeRate *limits.Rate // kodförsök per IP
 
 	Docs   *edit.Rooms         // dokument som är öppna i editorn
+	Doors  *door.Registry      // program som går att starta inifrån Kodbox
 	Repos  *repo.Store         // projektens Git-arkiv
 	Host   string              // serverns adress, för att visa hur man klonar
 	Server func() sysinfo.Info // uppgifter om servern, nil = visas inte
@@ -54,6 +56,10 @@ type Conn struct {
 	// Join anropas när en gäst har fått ett konto, och gör sessionen
 	// till en inloggad session.
 	Join func(core.Account) (*hub.Client, error)
+
+	// Door lämnar över terminalen till ett program utanför Kodbox och
+	// säger till med done när den är tillbaka. Nil: det går inte här.
+	Door func(p door.Program, who door.Caller, size door.Window, done func(error) tea.Msg) tea.Cmd
 
 	// Resume är platsen sessionen stod på när Kodbox senast startades
 	// om, så som App.Position gav den. Tom betyder börja från början.
@@ -165,6 +171,8 @@ func resume(e *env, saved []byte) screen {
 		return resumeFiles(e, pos)
 	case "edit":
 		return resumeEditor(e, pos)
+	case "doors":
+		return newDoors(e)
 	case "history":
 		return resumeHistory(e, pos)
 	case "keys":

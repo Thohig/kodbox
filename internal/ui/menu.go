@@ -28,6 +28,7 @@ func menuItems() []menuItem {
 	return []menuItem{
 		{key: "c", label: "Chatt", open: func(e *env) tea.Cmd { return goTo(newChat) }},
 		{key: "p", label: "Projekt", open: func(e *env) tea.Cmd { return goTo(newProjects) }, feature: core.FeatureProjects},
+		{key: "d", label: "Doors", open: func(e *env) tea.Cmd { return goTo(newDoors) }, feature: core.FeatureDoors},
 		{key: "v", label: "Vilka är inne", open: func(e *env) tea.Cmd { return goTo(newWho) }},
 		{key: "n", label: "Mina nycklar", open: func(e *env) tea.Cmd { return goTo(newKeys) }},
 		{key: "i", label: "Info", open: func(e *env) tea.Cmd { return goTo(newInfo) }},
@@ -78,6 +79,9 @@ func (m *menu) reload() tea.Cmd {
 		}
 		if item.feature != "" && !e.deps.Core.Can(e.account.ID, item.feature) {
 			continue
+		}
+		if item.feature == core.FeatureDoors && len(e.deps.Doors.List()) == 0 {
+			continue // inga doors på den här servern
 		}
 		m.shown = append(m.shown, item)
 	}
