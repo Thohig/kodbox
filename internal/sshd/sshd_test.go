@@ -153,6 +153,13 @@ func startBBSWith(t *testing.T, split bool, tweak func(*config.Config)) *bbs {
 		}
 		if cfg.GitHub.Enabled {
 			srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
+			srv.WatchGitHub(200 * time.Millisecond)
+			stopping := srv
+			t.Cleanup(func() { // innan databasen stängs
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				stopping.Shutdown(ctx)
+			})
 		}
 		if o := cfg.Ormtornet; o.Enabled() {
 			if srv.Tower, err = ormtornet.New(o.Server, o.OriginURL()); err != nil {

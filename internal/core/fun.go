@@ -28,6 +28,7 @@ const (
 	KindCalc   Kind = "calc"
 	KindFilm   Kind = "film"
 	KindTower  Kind = "tower"
+	KindGitHub Kind = "github" // nya commits på GitHub, från servern
 )
 
 const (

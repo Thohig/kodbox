@@ -17,6 +17,7 @@ import (
 // rad här när något nytt är klart. Short ska rymmas i rutan på
 // huvudmenyn, högst 26 tecken.
 var whatsNew = []struct{ Date, Short, Text string }{
+	{"2026-12-31", "GitHub-nytt i chatten", "Projektets ägare kan låta Kodbox bevaka arkivet på GitHub. Nya commits hämtas inom några minuter och skrivs i projektets kanal. Tryck G i ett projekt och sedan B."},
 	{"2026-12-27", "Kommandon i chatten", "Skriv / i chatten, så visas en ruta med kommandon och exempel. Den visar färre ju mer du skriver, och försvinner när du skickar eller suddar."},
 	{"2026-12-27", "Vandra ihop i chatten", "Skriv /torn i chatten, så går kanalen in i Ormtornet med en gemensam vandrare. Rösta om varje drag med /norr, /öster, /söder, /väster, /ta eller /anfall. Flest röster gäller. /karta visar rummen ni har sett."},
 	{"2026-12-27", "Rullningslist i chatten", "En list till höger om chattraderna visar var i historiken du är. Bläddra med PgUp och PgDn, eller pil upp och ner. I en smal terminal visas den inte."},

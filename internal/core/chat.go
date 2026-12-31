@@ -71,6 +71,12 @@ type Message struct {
 	Frames []string
 }
 
+// By säger om kontot har skrivit raden själv. Rader om GitHub kommer från
+// servern: de är nya även för den vars token användes.
+func (m Message) By(accountID int64) bool {
+	return m.AccountID == accountID && m.Kind != KindGitHub
+}
+
 // quietAfter är hur länge ett projekts kanal kan stå utan nya rader eller
 // körningar innan den räknas som tyst.
 const quietAfter = 24 * time.Hour
@@ -165,7 +171,7 @@ func (c *Core) postMessage(m Message, extra func(tx *sql.Tx, messageID int64) er
 		return Message{}, ErrTooLong
 	}
 	// Python har redan räknats, när koden startade.
-	if kind != KindPython && kind != KindFilm && kind != KindTower && c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
+	if kind != KindPython && kind != KindFilm && kind != KindTower && kind != KindGitHub && c.opts.ChatRate != nil && !c.opts.ChatRate.Allow(strconv.FormatInt(actorID, 10)) {
 		return Message{}, ErrTooFast
 	}
 	_, audience, err := c.channel(c.db, actorID, channelID)
@@ -347,6 +353,10 @@ type News struct {
 
 // isRun gäller raderna som FinishRun skriver i ett projekts kanal.
 // Huvudmenyn visar dem inte; de finns i kanalen och under Provkör.
+// byOther väljer rader som någon annan än ?1 har skrivit, så som
+// Message.By räknar det.
+const byOther = `(m.account_id <> ?1 OR m.kind = 'github')`
+
 const isRun = `(c.project_id IS NOT NULL AND m.body LIKE '` + runPrefix + `%')`
 
 // SinceLast ger, för varje kanal med något nytt, antalet rader som
@@ -367,7 +377,7 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 		LEFT JOIN read_markers r ON r.channel_id = c.id AND r.account_id = ?1
 		LEFT JOIN messages m ON m.channel_id = c.id
 		     AND m.id > COALESCE(r.last_read_id, 0)
-		     AND m.deleted_at IS NULL AND m.account_id <> ?1
+		     AND m.deleted_at IS NULL AND `+byOther+`
 		WHERE `+visibleChannels+`
 		GROUP BY c.id HAVING COUNT(m.id) > 0 ORDER BY c.project_id IS NOT NULL, c.id`, actorID, projects)
 	if err != nil {
@@ -392,7 +402,7 @@ func (c *Core) SinceLast(actorID int64, latest int) ([]News, error) {
 	for i := range news {
 		rows, err := c.db.Query(messageQuery+`
 			JOIN channels c ON c.id = m.channel_id
-			WHERE m.channel_id = ? AND m.id > ? AND m.deleted_at IS NULL AND m.account_id <> ? AND NOT `+isRun+`
+			WHERE m.channel_id = ? AND m.id > ? AND m.deleted_at IS NULL AND (m.account_id <> ? OR m.kind = 'github') AND NOT `+isRun+`
 			ORDER BY m.id DESC LIMIT ?`, news[i].Channel.ID, markers[i], actorID, latest)
 		if err != nil {
 			return nil, err
@@ -425,7 +435,7 @@ func (c *Core) RecentMessages(actorID int64, limit int) ([]RecentMessage, error)
 	}
 	rows, err := c.db.Query(`
 		SELECT m.id, m.channel_id, m.account_id, a.name, m.kind, m.body, m.created_at, c.name,
-		       m.id > COALESCE(r.last_read_id, 0) AND m.account_id <> ?1
+		       m.id > COALESCE(r.last_read_id, 0) AND `+byOther+`
 		FROM messages m
 		JOIN accounts a ON a.id = m.account_id
 		JOIN channels c ON c.id = m.channel_id

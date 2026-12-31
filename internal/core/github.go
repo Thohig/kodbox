@@ -57,7 +57,8 @@ func (c *Core) GitHubEnabled(actorID int64) error {
 }
 
 // ConnectGitHub kopplar projektet till ett arkiv på GitHub. En tom
-// sträng kopplar loss det. Bara för ägaren.
+// sträng kopplar loss det. Bara för ägaren. Byts arkivet slås
+// bevakningen av.
 func (c *Core) ConnectGitHub(actorID, projectID int64, repo string) error {
 	if repo != "" {
 		var err error
@@ -72,7 +73,8 @@ func (c *Core) ConnectGitHub(actorID, projectID int64, repo string) error {
 		if _, _, err := c.owner(tx, actorID, projectID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE projects SET github_repo = ? WHERE id = ?`, repo, projectID)
+		_, err := tx.Exec(`UPDATE projects SET github_repo = ?1, github_watch_error = '',
+			github_watch = CASE WHEN github_repo = ?1 THEN github_watch ELSE 0 END WHERE id = ?2`, repo, projectID)
 		return err
 	})
 	if err == nil {
@@ -133,6 +135,12 @@ func (c *Core) SetGitHubToken(actorID int64, token string, who GitHubIdentity) e
 		INSERT INTO github_identities (account_id, login, user_id, created_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (account_id) DO UPDATE SET login = excluded.login, user_id = excluded.user_id, created_at = excluded.created_at`,
 		actorID, who.Login, who.UserID, c.unix())
+	if err != nil {
+		return err
+	}
+	// En ny token kan vara det som fick bevakningen att sluta fungera.
+	_, err = c.db.Exec(`UPDATE projects SET github_watch_error = '' WHERE id IN
+		(SELECT project_id FROM project_members WHERE account_id = ? AND role = 'owner')`, actorID)
 	return err
 }
 

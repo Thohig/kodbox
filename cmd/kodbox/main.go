@@ -20,6 +20,7 @@ import (
 	"kodbox/internal/core"
 	"kodbox/internal/edit"
 	"kodbox/internal/files"
+	"kodbox/internal/ghwatch"
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -262,6 +263,7 @@ func newApp(cfg config.Config, db *sql.DB, log *slog.Logger) (*line.Server, erro
 	}
 	if cfg.GitHub.Enabled {
 		srv.GitHub = github.New(cfg.GitHub.APIURL(), cfg.GitHub.WebURL())
+		srv.WatchGitHub(ghwatch.Every)
 	}
 	if o := cfg.Ormtornet; o.Enabled() {
 		if srv.Tower, err = ormtornet.New(o.Server, o.OriginURL()); err != nil {

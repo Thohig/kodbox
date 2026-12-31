@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"kodbox/internal/core"
+	"kodbox/internal/ghwatch"
 	"kodbox/internal/hub"
 	"kodbox/internal/repo"
 	"kodbox/internal/sanitize"
@@ -181,11 +182,24 @@ func (g *gitHub) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	case "h":
 		if g.ready() && g.p.Role.CanWrite() {
-			return g.sync(true)
+			return g.sync(true, false)
 		}
 	case "s":
 		if g.ready() && g.p.Role.CanWrite() {
-			return g.sync(false)
+			return g.sync(false, false)
+		}
+	case "b":
+		if g.p.Role != core.ProjectOwner || (!g.ready() && !g.p.GitHubWatch) {
+			return nil
+		}
+		if !g.p.GitHubWatch {
+			return g.sync(true, true)
+		}
+		err := g.env.deps.Core.SetGitHubWatch(g.env.account.ID, g.id, false)
+		g.reload()
+		g.message, g.good = "Bevakningen är av.", true
+		if err != nil {
+			g.message, g.good = gitHubError(err), false
 		}
 	case "p":
 		if g.ready() {
@@ -266,8 +280,10 @@ func (g *gitHub) updateInput(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// sync hämtar från GitHub eller skickar dit, med den egna token.
-func (g *gitHub) sync(fetch bool) tea.Cmd {
+// sync hämtar från GitHub eller skickar dit, med den egna token. Med
+// watch slås bevakningen på när allt som redan finns är hämtat, så att
+// bara det som kommer sedan skrivs i kanalen.
+func (g *gitHub) sync(fetch, watch bool) tea.Cmd {
 	e, c, me, id := g.env, g.env.deps.Core, g.env.account.ID, g.id
 	what := "Skickar till GitHub"
 	if fetch {
@@ -287,6 +303,13 @@ func (g *gitHub) sync(fetch bool) tea.Cmd {
 		} else {
 			result, err = e.deps.Repos.Push(ctx, id, remote)
 		}
+		if fetch && !watch {
+			// Före felet: även en hämtning som inte blev klar kan ha
+			// fört med sig något nytt, och det sägs bara en gång.
+			if newsErr := ghwatch.Announce(c, me, id, p.GitHubRepo, result); newsErr != nil && err == nil {
+				err = newsErr
+			}
+		}
 		if err != nil {
 			return gitHubDone{err: err}
 		}
@@ -299,6 +322,12 @@ func (g *gitHub) sync(fetch bool) tea.Cmd {
 			if s.State == repo.SyncNew || s.State == repo.SyncUpdated {
 				c.RecordGitHub(me, id, fetch, s.Branch, s.Commits, s.Subject)
 			}
+		}
+		if watch {
+			if err := c.SetGitHubWatch(me, id, true); err != nil {
+				return gitHubDone{err: err}
+			}
+			done.message = "Bevakningen är på. Nya commits på GitHub hämtas och skrivs i projektets kanal inom några minuter."
 		}
 		if fetch && e.deps.MaxProjectBytes > 0 {
 			if size, _ := e.deps.Repos.Size(id); size > e.deps.MaxProjectBytes {
@@ -362,7 +391,18 @@ func (g *gitHub) view() string {
 		archive = styleAccent.Render(sanitize.Line(g.p.GitHubRepo))
 	}
 	b.WriteString(styleDim.Render("Din token: ") + token + "\n")
-	b.WriteString(styleDim.Render("Arkiv:     ") + archive + "\n\n")
+	b.WriteString(styleDim.Render("Arkiv:     ") + archive + "\n")
+	if g.p.GitHubRepo != "" {
+		watch := styleDim.Render("av")
+		switch {
+		case g.p.GitHubWatchProblem != "":
+			watch = styleError.Render("fungerar inte: " + sanitize.Line(g.p.GitHubWatchProblem))
+		case g.p.GitHubWatch:
+			watch = styleGood.Render("på") + styleDim.Render(", med ägarens token")
+		}
+		b.WriteString(ansiTruncate(styleDim.Render("Bevakning: ")+watch, e.width) + "\n")
+	}
+	b.WriteString("\n")
 
 	switch {
 	case g.busy != "":
@@ -394,6 +434,11 @@ func (g *gitHub) view() string {
 	}
 	if g.p.Role == core.ProjectOwner {
 		b.WriteString(item("A", "Välj arkiv"))
+		if g.p.GitHubWatch {
+			b.WriteString(item("B", "Sluta bevaka"))
+		} else if g.ready() {
+			b.WriteString(item("B", "Bevaka: skriv nya commits i projektets kanal"))
+		}
 	}
 	if g.ready() {
 		if g.p.Role.CanWrite() {

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -44,6 +45,9 @@ var (
 type Store struct {
 	dir   string
 	texts textCache
+
+	mu       sync.Mutex
+	fetching map[int64]chan struct{} // en hämtning i taget per projekt
 }
 
 // New ger lagringen i mappen dir, som skapas vid behov.
@@ -51,7 +55,7 @@ func New(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Store{dir: dir}, nil
+	return &Store{dir: dir, fetching: map[int64]chan struct{}{}}, nil
 }
 
 // Path är arkivets plats på disk.

@@ -25,6 +25,7 @@ import (
 	"kodbox/internal/door"
 	"kodbox/internal/edit"
 	"kodbox/internal/files"
+	"kodbox/internal/ghwatch"
 	"kodbox/internal/github"
 	"kodbox/internal/hub"
 	"kodbox/internal/limits"
@@ -97,6 +98,8 @@ type Server struct {
 
 	stopping context.Context // avbryts när programmet stängs
 	stop     context.CancelFunc
+
+	background sync.WaitGroup // det som pågår utan någon inringd
 
 	mu       sync.Mutex
 	sessions map[*session]struct{}
@@ -187,6 +190,16 @@ func (s *Server) Serve(t Terminal) (restarting bool, position []byte) {
 	return false, nil
 }
 
+// WatchGitHub börjar bevaka projektens arkiv på GitHub, tills Shutdown.
+// Gör inget om kopplingen inte är påslagen.
+func (s *Server) WatchGitHub(every time.Duration) {
+	if s.GitHub == nil {
+		return
+	}
+	w := &ghwatch.Watcher{Core: s.core, Repos: s.repos, GitHub: s.GitHub, MaxBytes: int64(s.cfg.Limits.ProjectMaxMB) << 20, Log: s.log}
+	s.background.Go(func() { w.Run(s.stopping, every) })
+}
+
 // startParty gör den gemensamma vandringen i chatten möjlig, om spelet är
 // påslaget.
 func (s *Server) startParty() {
@@ -214,6 +227,14 @@ func (s *Server) deps() ui.Deps {
 // tills de är klara eller tiden är ute. Nya sessioner avslutas direkt.
 func (s *Server) Shutdown(ctx context.Context) {
 	s.stop()
+	defer func() {
+		done := make(chan struct{})
+		go func() { s.background.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+	}()
 	s.partyOnce.Do(func() {})
 	s.party.Close()
 	s.mu.Lock()

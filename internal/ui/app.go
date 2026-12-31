@@ -295,7 +295,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case hub.Posted:
 		// Räknas här i stället för i databasen, så att en chattrad inte
 		// kostar en fråga per inloggad.
-		if msg.AccountID != a.env.account.ID {
+		if !msg.By(a.env.account.ID) {
 			a.env.unread++
 			if a.env.deps.Hub.IsAway(a.env.client) {
 				a.env.missed++

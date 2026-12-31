@@ -33,16 +33,27 @@ func messageLead(m core.Message) (tag, sep string) {
 		return "[film] ", ": "
 	case core.KindPython:
 		return "[python] ", ": "
+	case core.KindGitHub:
+		return "[github] ", ""
 	case core.KindPoll:
 		return "[omröstning] ", " "
 	}
 	return "", ": "
 }
 
+// messageName är namnet på raden. Rader från GitHub har inget: de kommer
+// från servern, inte från medlemmen vars token användes.
+func messageName(m core.Message) string {
+	if m.Kind == core.KindGitHub {
+		return ""
+	}
+	return m.Author
+}
+
 // plainMessage är raden utan klockslag, för huvudmenyn.
 func plainMessage(m core.Message) string {
 	tag, sep := messageLead(m)
-	return styleDim.Render(tag) + styleBold.Render(m.Author) + sep + m.Body
+	return styleDim.Render(tag) + styleBold.Render(messageName(m)) + sep + m.Body
 }
 
 // emotes är de färdiga. Den första texten är utan mottagare, den andra

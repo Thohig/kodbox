@@ -315,6 +315,17 @@ pull requests och ärenden och kommentera, allt med den egna token.
 - **Hämta** skapar grenar som saknas och flyttar fram grenar som bara
   ligger efter. **Skicka** tvingar aldrig. Har en gren ändrats på båda
   håll rörs den inte: slå ihop med git på din dator.
+- **Bevaka:** ägaren kan slå på bevakning med **B**. Då frågar servern
+  GitHub var femte minut, hämtar som **Hämta** gör och skriver nya
+  commits i projektets kanal, en rad per gren med rubrikerna under. Det
+  görs med ägarens token, och inget behöver öppnas mot servern utifrån.
+  Det som skickas från Kodbox räknas inte som nytt, och det som redan
+  fanns när bevakningen slogs på skrivs inte. Har en gren gått isär
+  visas det nya ändå, men grenen här rörs inte. Slutar det fungera, till
+  exempel för att token gått ut, sägs det en gång i kanalen och står
+  under **G**. Då frågar servern allt mer sällan, som minst en gång i
+  timmen, tills ägaren lägger in en ny token. Byts arkivet slås
+  bevakningen av.
 - **Storlek:** Kodbox kan inte veta hur stort ett arkiv är innan det
   hämtas. Blir projektet större än `project_max_mb` sägs det efteråt.
 - Commits från editorn får adressen GitHub känner igen för den som har

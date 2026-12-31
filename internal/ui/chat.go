@@ -570,7 +570,7 @@ func (c *chat) posted(m core.Message) {
 		if slices.ContainsFunc(c.hidden, func(ch core.Channel) bool { return ch.ID == m.ChannelID }) {
 			defer c.loadChannels()
 		}
-		if m.AccountID != c.env.account.ID {
+		if !m.By(c.env.account.ID) {
 			c.unread[m.ChannelID]++
 		}
 		return
@@ -757,8 +757,9 @@ func (c *chat) messageLines(m core.Message, width int, selected bool) []string {
 		body = "[borttagen av sysop]"
 	}
 	tag, sep := messageLead(m)
-	lead := tag + m.Author + strings.TrimRight(sep, " ")
-	wrapped := strings.Split(lipgloss.Wrap(tag+m.Author+sep+body, max(width-indent, 10), ""), "\n")
+	name := messageName(m)
+	lead := tag + name + strings.TrimRight(sep, " ")
+	wrapped := strings.Split(lipgloss.Wrap(tag+name+sep+body, max(width-indent, 10), ""), "\n")
 
 	nameStyle := nameColor(m.Author)
 	if m.AccountID == c.env.account.ID {
@@ -784,7 +785,7 @@ func (c *chat) messageLines(m core.Message, width int, selected bool) []string {
 			if m.Deleted {
 				rest = styleDim.Render(rest)
 			}
-			text = styleDim.Render(tag) + nameStyle.Render(m.Author) + styleDim.Render(strings.TrimRight(sep, " ")) + rest
+			text = styleDim.Render(tag) + nameStyle.Render(name) + styleDim.Render(strings.TrimRight(sep, " ")) + rest
 		case m.Deleted:
 			text = styleDim.Render(text)
 		}
